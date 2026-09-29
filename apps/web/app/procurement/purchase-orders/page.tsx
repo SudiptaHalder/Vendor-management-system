@@ -25,17 +25,22 @@ interface LineItem {
   PurchaseOrderItem: string
   Material: string
   MaterialName?: string
+  PurchaseOrderItemText?: string
   Plant: string
   OrderQuantity: number
-  OrderUnit: string
+  PurchaseOrderQuantityUnit?: string
+  OrderUnit?: string
   NetPriceAmount: number
   DeliveryDate: string
   Status: string
   IsCompletelyDelivered?: boolean
 }
 
-interface PurchaseOrder {
+// As returned by /api/sap/purchase-orders (SAP field names)
+interface SAPPurchaseOrder {
   PurchaseOrder: string
+  PurchaseOrderType?: string
+  Plant?: string
   Supplier: string
   SupplierName?: string
   PurchaseOrderDate: string
@@ -44,9 +49,34 @@ interface PurchaseOrder {
   PurchasingProcessingStatus: string
   CreatedByUser: string
   CreationDate: string
+  isSchedulingAgreement?: boolean
+  status?: string // pre-resolved for scheduling agreements
   to_PurchaseOrderItem?: {
     results: LineItem[]
   }
+}
+
+// What the page works with: the SAP record plus the fields mapped from it
+interface PurchaseOrder extends SAPPurchaseOrder {
+  id: string
+  poNumber: string
+  plantCode: string
+  poType: string
+  poCreateDate: string
+  status: string
+  totalAmount: number
+  currency: string
+  lineItems: {
+    id: string
+    lineNumber: number
+    materialCode: string
+    materialDesc: string
+    uom?: string
+    quantity: number
+    unitPrice: number
+    totalAmount: number
+    status: string
+  }[]
 }
 
 // SAP OData V2 dates come as "/Date(1712448000000)/" - plain new Date() on
@@ -130,8 +160,8 @@ export default function AdminPurchaseOrdersPage() {
       const data = await response.json()
       
       if (data.success) {
-        const mappedOrders = data.data.map((po: any) => {
-          const items = po.to_PurchaseOrderItem?.results || []
+        const mappedOrders: PurchaseOrder[] = data.data.map((po: SAPPurchaseOrder): PurchaseOrder => {
+          const items: LineItem[] = po.to_PurchaseOrderItem?.results || []
           const allItemsDelivered = items.length > 0 && items.every((item: any) => item.IsCompletelyDelivered === true)
           return {
             ...po,
@@ -143,16 +173,16 @@ export default function AdminPurchaseOrdersPage() {
             // Scheduling agreements arrive with status already resolved -
             // their SAP status codes don't match the PO ones below.
             status: po.isSchedulingAgreement
-              ? po.status
+              ? po.status || 'pending'
               : allItemsDelivered ? 'completed' : mapSAPStatus(po.PurchasingProcessingStatus),
             totalAmount: po.TotalAmount,
             currency: po.DocumentCurrency,
-            lineItems: items.map((item: any) => ({
+            lineItems: items.map((item) => ({
               id: item.PurchaseOrderItem,
               lineNumber: parseInt(item.PurchaseOrderItem) || 0,
               materialCode: item.Material,
               materialDesc: item.MaterialName || item.PurchaseOrderItemText || item.Material,
-              uom: item.OrderUnit,
+              uom: item.PurchaseOrderQuantityUnit || item.OrderUnit,
               quantity: item.OrderQuantity,
               unitPrice: item.NetPriceAmount,
               totalAmount: item.NetPriceAmount * item.OrderQuantity,
@@ -432,7 +462,7 @@ export default function AdminPurchaseOrdersPage() {
                     <span className="font-medium text-gray-900 dark:text-gray-100">{po.poNumber}</span>
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">
-                    <span className="text-gray-600 dark:text-gray-400">{po.SupplierName || po.Supplier || 'Unknown'}</span>
+                    <span className="text-gray-600 dark:text-gray-400">{po.SupplierName || po.Supplier || (po.PurchaseOrderType?.includes('UB') ? 'Internal stock transfer' : 'Unknown')}</span>
                   </td>
                   <td className="px-4 py-3 whitespace-nowrap">
                     <span className="text-gray-600 dark:text-gray-400">{formatDate(po.poCreateDate)}</span>

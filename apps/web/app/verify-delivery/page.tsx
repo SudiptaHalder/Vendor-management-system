@@ -7,6 +7,7 @@ import { ScanLine, CheckCircle, XCircle, Loader2 } from 'lucide-react'
 interface DeliveryLineItem {
   poItemNumber: string
   materialCode: string
+  materialDesc: string | null
   quantity: string
   uom: string
 }
@@ -19,6 +20,15 @@ interface DeliveryData {
   deliveryDate: string | null
   poNumber: string | null
   lineItems: DeliveryLineItem[]
+}
+
+// SAP OData V2 dates come as "/Date(1790640000000)/" - shown raw, that's
+// unreadable, so convert to a normal date.
+const formatSAPDate = (value: string | null) => {
+  if (!value) return '-'
+  const match = /\/Date\((-?\d+)/.exec(value)
+  const date = new Date(match ? parseInt(match[1], 10) : value)
+  return isNaN(date.getTime()) ? value : date.toLocaleDateString()
 }
 
 export default function VerifyDeliveryPage() {
@@ -70,7 +80,7 @@ export default function VerifyDeliveryPage() {
 
   return (
     <MainLayout>
-      <div className="max-w-2xl mx-auto">
+      <div className="max-w-3xl mx-auto">
         <div className="mb-6">
           <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">Verify Delivery</h1>
           <p className="text-gray-600 dark:text-gray-400 mt-1">Scan the barcode on the vendor's invoice to check it against SAP</p>
@@ -147,7 +157,7 @@ export default function VerifyDeliveryPage() {
               </div>
               <div>
                 <span className="text-gray-500 dark:text-gray-400 block">Delivery Date</span>
-                <span className="font-semibold text-gray-900 dark:text-gray-100">{result.deliveryDate || '-'}</span>
+                <span className="font-semibold text-gray-900 dark:text-gray-100">{formatSAPDate(result.deliveryDate)}</span>
               </div>
             </div>
 
@@ -156,6 +166,7 @@ export default function VerifyDeliveryPage() {
                 <tr>
                   <th className="px-3 py-2 text-left">PO Item</th>
                   <th className="px-3 py-2 text-left">Material</th>
+                  <th className="px-3 py-2 text-left">Material Description</th>
                   <th className="px-3 py-2 text-right">Quantity</th>
                   <th className="px-3 py-2 text-left">UOM</th>
                 </tr>
@@ -165,6 +176,7 @@ export default function VerifyDeliveryPage() {
                   <tr key={idx}>
                     <td className="px-3 py-2">{item.poItemNumber}</td>
                     <td className="px-3 py-2 font-mono">{item.materialCode}</td>
+                    <td className="px-3 py-2">{item.materialDesc || '-'}</td>
                     <td className="px-3 py-2 text-right">{item.quantity}</td>
                     <td className="px-3 py-2">{item.uom}</td>
                   </tr>

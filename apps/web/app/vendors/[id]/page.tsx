@@ -9,6 +9,7 @@ import {
   Calendar, Database, CheckCircle, Clock, AlertCircle, Zap, User, Info
 } from 'lucide-react';
 import Link from 'next/link';
+import GstinStatus from '@/components/vendors/GstinStatus';
 
 interface VendorData {
   BusinessPartner: string;
@@ -235,7 +236,7 @@ export default function VendorDetailPage() {
             <div className="space-y-3">
               <div>
                 <p className="text-sm text-gray-500 dark:text-gray-400">GSTN</p>
-                <p className="text-gray-900 dark:text-gray-100 font-mono">{vendor.GSTN || 'Not available'}</p>
+                <GstinStatus gstin={vendor.GSTN} region={vendor.State} />
               </div>
               <div>
                 <p className="text-sm text-gray-500 dark:text-gray-400">Tax Number</p>

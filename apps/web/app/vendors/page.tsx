@@ -1,9 +1,13 @@
 'use client'
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import MainLayout from '@/components/layout/MainLayout';
-import { Building2, Search, RefreshCw, Eye, MapPin, Mail, Phone, CreditCard, Users, Zap, AlertCircle } from 'lucide-react';
+import { Building2, Search, RefreshCw, Eye, MapPin, Mail, Phone, CreditCard, Users, Zap, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-react';
 import Link from 'next/link';
+import GstinStatus from '@/components/vendors/GstinStatus';
+import { validateGstin } from '@/lib/gstin';
+
+const PAGE_SIZE = 50;
 
 interface Vendor {
   id: string;
@@ -32,8 +36,11 @@ export default function VendorsPage() {
   const [searchTerm, setSearchTerm] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [gstIssuesOnly, setGstIssuesOnly] = useState(false);
 
-  const fetchVendorsFromSAP = async () => {
+  // forceRefresh skips the API's short-lived cache of the full vendor list
+  const fetchVendorsFromSAP = async (forceRefresh = false) => {
     try {
       const token = localStorage.getItem('token');
       if (!token) {
@@ -51,10 +58,10 @@ export default function VendorsPage() {
       const countData = await countRes.json();
       const totalCount = countData.success ? countData.data?.count || 0 : 0;
 
-      // Then fetch the vendors (limit 200 for display)
-      const url = searchTerm 
-        ? `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/sap/vendors/search?term=${encodeURIComponent(searchTerm)}&limit=200`
-        : `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/sap/vendors?limit=200`;
+      // Every vendor is loaded once; search and paging happen in the browser.
+      // (This used to load only the first 200, and search called an
+      // endpoint that doesn't exist.)
+      const url = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/sap/vendors${forceRefresh ? '?refresh=1' : ''}`;
       
       const vendorsRes = await fetch(url, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -98,7 +105,27 @@ export default function VendorsPage() {
 
   useEffect(() => {
     fetchVendorsFromSAP();
-  }, [searchTerm]);
+  }, []);
+
+  const filteredVendors = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    return vendors.filter((v) => {
+      if (gstIssuesOnly) {
+        const status = validateGstin(v.gstn, v.state).status;
+        if (status !== 'invalid' && status !== 'warning') return false;
+      }
+      if (!term) return true;
+      return [v.supplierName, v.supplierCode, v.email, v.gstn, v.city]
+        .some((field) => field && String(field).toLowerCase().includes(term));
+    });
+  }, [vendors, searchTerm, gstIssuesOnly]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchTerm, gstIssuesOnly]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredVendors.length / PAGE_SIZE));
+  const pageVendors = filteredVendors.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
 
   const getStatusBadge = (status: string) => {
     const colors: Record<string, string> = {
@@ -135,7 +162,7 @@ export default function VendorsPage() {
             </div>
           </div>
           <button
-            onClick={fetchVendorsFromSAP}
+            onClick={() => fetchVendorsFromSAP(true)}
             disabled={refreshing}
             className="flex items-center space-x-2 px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 disabled:opacity-50"
           >
@@ -151,7 +178,7 @@ export default function VendorsPage() {
               <p className="text-sm font-medium text-red-800 dark:text-red-300">SAP Connection Error</p>
               <p className="text-sm text-red-700 dark:text-red-300">{error}</p>
               <button 
-                onClick={fetchVendorsFromSAP}
+                onClick={() => fetchVendorsFromSAP(true)}
                 className="mt-2 text-sm text-red-600 dark:text-red-400 hover:text-red-800 dark:hover:text-red-300 underline"
               >
                 Try Again
@@ -199,12 +226,21 @@ export default function VendorsPage() {
           <Search className="absolute left-3 top-2.5 h-4 w-4 text-gray-400 dark:text-gray-500" />
           <input
             type="text"
-            placeholder="Search vendors in SAP by name, code, or email..."
+            placeholder="Search vendors by name, code, email, GSTIN or city..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className="w-full pl-10 pr-4 py-2 border border-gray-200 dark:border-gray-700 rounded-lg focus:outline-none focus:border-blue-500"
           />
         </div>
+        <label className="flex items-center space-x-2 text-sm text-gray-700 dark:text-gray-300 w-fit cursor-pointer">
+          <input
+            type="checkbox"
+            checked={gstIssuesOnly}
+            onChange={(e) => setGstIssuesOnly(e.target.checked)}
+            className="rounded border-gray-300 dark:border-gray-600"
+          />
+          <span>Only vendors with GSTIN issues</span>
+        </label>
 
         {/* Vendors Table */}
         <div className="bg-white dark:bg-gray-900 rounded-xl shadow-lg overflow-hidden">
@@ -221,14 +257,16 @@ export default function VendorsPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-                {vendors.length === 0 ? (
+                {pageVendors.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-6 py-12 text-center text-gray-500 dark:text-gray-400">
-                      No vendors found in SAP. Click "Refresh from SAP" to fetch vendors.
+                      {vendors.length === 0
+                        ? 'No vendors found in SAP. Click "Refresh from SAP" to fetch vendors.'
+                        : 'No vendors match your search.'}
                     </td>
                   </tr>
                 ) : (
-                  vendors.map((vendor) => (
+                  pageVendors.map((vendor) => (
                     <tr key={vendor.supplierCode || vendor.id} className="hover:bg-gray-50 dark:hover:bg-gray-800">
                       <td className="px-6 py-4">
                         <div>
@@ -237,7 +275,7 @@ export default function VendorsPage() {
                         </div>
                       </td>
                       <td className="px-6 py-4">
-                        <span className="text-sm font-mono">{vendor.gstn || '-'}</span>
+                        <GstinStatus gstin={vendor.gstn} region={vendor.state} variant="compact" />
                       </td>
                       <td className="px-6 py-4">
                         <div className="space-y-1">
@@ -280,6 +318,32 @@ export default function VendorsPage() {
               </tbody>
             </table>
           </div>
+          {filteredVendors.length > PAGE_SIZE && (
+            <div className="px-6 py-4 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between">
+              <div className="text-sm text-gray-500 dark:text-gray-400">
+                Showing {(currentPage - 1) * PAGE_SIZE + 1} to {Math.min(currentPage * PAGE_SIZE, filteredVendors.length)} of {filteredVendors.length} vendors
+              </div>
+              <div className="flex space-x-2">
+                <button
+                  onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
+                  disabled={currentPage === 1}
+                  className="p-2 border border-gray-200 dark:border-gray-700 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50 dark:hover:bg-gray-800"
+                  aria-label="Previous page"
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <span className="px-4 py-2 text-sm text-gray-700 dark:text-gray-300">Page {currentPage} of {totalPages}</span>
+                <button
+                  onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
+                  disabled={currentPage === totalPages}
+                  className="p-2 border border-gray-200 dark:border-gray-700 rounded-lg disabled:opacity-50 disabled:cursor-not-allowed hover:bg-gray-50 dark:hover:bg-gray-800"
+                  aria-label="Next page"
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* SAP Connection Status */}
@@ -299,7 +363,7 @@ export default function VendorsPage() {
               <p className={`text-xs ${
                 error ? 'text-red-700 dark:text-red-300' : 'text-green-700 dark:text-green-300'
               }`}>
-                {error ? 'Failed to fetch vendor data' : `Showing ${vendors.length} of ${metrics.totalVendors} vendors from SAP Business Partner API`}
+                {error ? 'Failed to fetch vendor data' : `${vendors.length.toLocaleString()} of ${metrics.totalVendors.toLocaleString()} vendors loaded from SAP Business Partner API`}
               </p>
             </div>
           </div>

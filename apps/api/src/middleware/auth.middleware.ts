@@ -64,27 +64,13 @@ export const authMiddleware = async (
       console.log('✅ Token verified successfully')
       console.log('📦 Decoded payload:', JSON.stringify(decoded, null, 2))
       
-      // Check if it's a vendor token
+      // This middleware guards admin routes only. Vendor tokens used to be
+      // accepted here too, which let any vendor read every PO, every vendor's
+      // details and other vendors' deliveries. Vendor routes use
+      // vendorMiddleware, which scopes everything to the vendor's own data.
       if (decoded.type === 'vendor') {
-        console.log('🔍 Vendor token detected, looking up vendor...')
-        
-        const vendor = await prisma.vendors.findUnique({
-          where: { id: decoded.vendorId }
-        })
-
-        if (!vendor) {
-          console.log('❌ Vendor not found for ID:', decoded.vendorId)
-          return res.status(401).json({ error: 'Vendor not found' })
-        }
-
-        console.log('✅ Vendor found:', { id: vendor.id, name: vendor.supplierName })
-        
-        // Attach vendor to request
-        ;(req as any).vendor = vendor
-        ;(req as any).user = { type: 'vendor', id: vendor.id }
-        console.log('🎉 Vendor authentication successful')
-        console.log('='.repeat(50))
-        return next()
+        console.warn(`⛔ Vendor token rejected on admin route ${req.originalUrl} (vendorId ${decoded.vendorId})`)
+        return res.status(403).json({ error: 'Access denied. Admin access only.' })
       }
       
       // It's an admin token

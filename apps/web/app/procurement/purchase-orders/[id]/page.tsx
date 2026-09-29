@@ -216,14 +216,13 @@ export default function PurchaseOrderDetailPage() {
     return <span className={`px-2 py-1 text-xs font-medium rounded-full ${config.color}`}>{config.label}</span>
   }
 
+  // SAP OData V2 dates come as "/Date(1712448000000)/" - new Date() on that
+  // string is Invalid Date, which is why the order date used to show "-".
   const formatDate = (dateStr: string | null) => {
     if (!dateStr) return '-'
-    try {
-      const date = new Date(dateStr)
-      return isNaN(date.getTime()) ? '-' : date.toLocaleDateString()
-    } catch {
-      return '-'
-    }
+    const match = /\/Date\((-?\d+)/.exec(dateStr)
+    const date = new Date(match ? parseInt(match[1], 10) : dateStr)
+    return isNaN(date.getTime()) ? '-' : date.toLocaleDateString()
   }
 
   const formatCurrency = (amount: number | null, currency: string = 'INR') => {

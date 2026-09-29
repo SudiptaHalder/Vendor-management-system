@@ -224,6 +224,7 @@ import {
   getScheduleAgreementAmendments
 } from '../../services/sap/schedulingAgreementService';
 import { getDeliveriesForReferenceDocument } from '../../services/sap/inboundDeliveryService';
+import { purchaseOrderTotal, itemNetValue } from '../../services/sap/poAmounts';
 
 const router = Router();
 
@@ -279,22 +280,22 @@ router.get('/', vendorMiddleware, async (req, res) => {
         id: po.PurchaseOrder,
         poNumber: po.PurchaseOrder,
         poType: po.PurchaseOrderType || 'Standard',
-        plantCode: po.Plant || null,
+        plantCode: lineItems[0]?.Plant || null, // plant lives on items, not the PO header
         poCreateDate: po.PurchaseOrderDate || null,
         poAmendDate: po.LastChangeDate || null,
         expectedDate: po.DeliveryDate || null,
         deliveredDate: null,
         status: allItemsDelivered ? 'completed' : mapSAPStatus(po.PurchasingProcessingStatus),
-        subtotal: po.TotalAmount || 0,
+        subtotal: purchaseOrderTotal(lineItems),
         taxAmount: 0,
-        totalAmount: po.TotalAmount || 0,
+        totalAmount: purchaseOrderTotal(lineItems),
         currency: po.DocumentCurrency || 'INR',
         lineItems: lineItems.map((item: any) => ({
           id: item.PurchaseOrderItem || '',
           lineNumber: parseInt(item.PurchaseOrderItem) || 0,
           materialCode: item.Material || null,
           materialDesc: item.PurchaseOrderItemText || item.Material || null,
-          uom: item.OrderUnit || null,
+          uom: item.PurchaseOrderQuantityUnit || null,
           quantity: item.OrderQuantity || null,
           receivedQty: item.QuantityDelivered || null,
           pendingQty: item.OrderQuantity && item.QuantityDelivered ?
@@ -309,7 +310,7 @@ router.get('/', vendorMiddleware, async (req, res) => {
           cgstPercent: null,
           igstPercent: null,
           gstAmount: null,
-          totalAmount: item.NetPriceAmount ? item.NetPriceAmount * (item.OrderQuantity || 0) : 0,
+          totalAmount: itemNetValue(item),
           status: item.IsCompletelyDelivered === true ? 'completed' : 'pending'
         }))
       };
@@ -457,22 +458,22 @@ router.get('/:poNumber', vendorMiddleware, async (req, res) => {
       id: po.PurchaseOrder,
       poNumber: po.PurchaseOrder,
       poType: po.PurchaseOrderType || 'Standard',
-      plantCode: po.Plant || null,
+      plantCode: lineItems[0]?.Plant || null, // plant lives on items, not the PO header
       poCreateDate: po.PurchaseOrderDate || null,
       poAmendDate: po.LastChangeDate || null,
       expectedDate: po.DeliveryDate || null,
       deliveredDate: null,
       status: allItemsDelivered ? 'completed' : mapSAPStatus(po.PurchasingProcessingStatus),
-      subtotal: po.TotalAmount || 0,
+      subtotal: purchaseOrderTotal(lineItems),
       taxAmount: 0,
-      totalAmount: po.TotalAmount || 0,
+      totalAmount: purchaseOrderTotal(lineItems),
       currency: po.DocumentCurrency || 'INR',
       lineItems: lineItems.map((item: any) => ({
         id: item.PurchaseOrderItem || '',
         lineNumber: parseInt(item.PurchaseOrderItem) || 0,
         materialCode: item.Material || null,
         materialDesc: item.PurchaseOrderItemText || item.Material || null,
-        uom: item.OrderUnit || null,
+        uom: item.PurchaseOrderQuantityUnit || null,
         quantity: item.OrderQuantity || null,
         receivedQty: item.QuantityDelivered || null,
         pendingQty: item.OrderQuantity && item.QuantityDelivered ?
@@ -487,7 +488,7 @@ router.get('/:poNumber', vendorMiddleware, async (req, res) => {
         cgstPercent: null,
         igstPercent: null,
         gstAmount: null,
-        totalAmount: item.NetPriceAmount ? item.NetPriceAmount * (item.OrderQuantity || 0) : 0,
+        totalAmount: itemNetValue(item),
         status: item.IsCompletelyDelivered === true ? 'completed' : 'pending'
       }))
     };

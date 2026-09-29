@@ -502,7 +502,7 @@ export default function DashboardPage() {
           </div>
           <p className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Purchase Orders</p>
           <p className="text-3xl font-bold text-gray-900 dark:text-gray-100">{sapData.purchaseOrders.count?.toLocaleString() ?? '—'}</p>
-          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">From SAP Purchase Order API</p>
+          <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">POs + scheduling agreements (55-series) from SAP</p>
         </div>
 
         {/* Material Documents */}

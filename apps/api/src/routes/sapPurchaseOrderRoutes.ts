@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authMiddleware } from '../middleware/auth.middleware';
 import { SAPAuth } from '../services/sap/sapAuth';
+import { purchaseOrderTotal } from '../services/sap/poAmounts';
 import {
   isSchedulingAgreementNumber,
   getAllSchedulingAgreementsAsPurchaseOrders,
@@ -31,6 +32,39 @@ async function getSupplierName(supplierCode: string): Promise<string> {
     console.error(`⚠️ Could not fetch supplier name for ${supplierCode}:`, error.message);
     return '';
   }
+}
+
+// Bulk version for the PO list: looks up every uncached supplier in
+// batches (one SAP call per ~40 suppliers instead of one per PO).
+async function getSupplierNames(supplierCodes: string[]): Promise<Map<string, string>> {
+  const missing = Array.from(new Set(supplierCodes.filter((c) => c && !supplierNameCache.has(c))));
+  const client = SAPAuth.getInstance().getClient();
+  const batchSize = 40;
+
+  const batches: string[][] = [];
+  for (let i = 0; i < missing.length; i += batchSize) batches.push(missing.slice(i, i + batchSize));
+
+  await Promise.all(batches.map(async (batch) => {
+    try {
+      const response = await client.get('/sap/opu/odata/sap/API_BUSINESS_PARTNER/A_Supplier', {
+        params: {
+          $format: 'json',
+          $select: 'Supplier,SupplierName',
+          $filter: batch.map((code) => `Supplier eq '${code.replace(/[^a-zA-Z0-9]/g, '')}'`).join(' or '),
+          $top: batch.length
+        }
+      });
+      for (const s of response.data.d?.results || []) {
+        supplierNameCache.set(s.Supplier, s.SupplierName || '');
+      }
+    } catch (error: any) {
+      console.error('⚠️ Could not fetch a batch of supplier names:', error.message);
+    }
+  }));
+
+  const names = new Map<string, string>();
+  supplierCodes.forEach((code) => names.set(code, supplierNameCache.get(code) || ''));
+  return names;
 }
 
 // Get purchase orders directly from SAP
@@ -64,10 +98,12 @@ router.get('/', authMiddleware, async (req, res) => {
 
     const transformedOrders = orders.map((order: any) => ({
       PurchaseOrder: order.PurchaseOrder,
+      PurchaseOrderType: order.PurchaseOrderType,
+      Plant: order.to_PurchaseOrderItem?.results?.[0]?.Plant || '',
       Supplier: order.Supplier,
-      SupplierName: order.SupplierName || '',
+      SupplierName: '', // filled in below - PO headers don't carry it
       PurchaseOrderDate: order.PurchaseOrderDate,
-      TotalAmount: order.TotalAmount || 0,
+      TotalAmount: purchaseOrderTotal(order.to_PurchaseOrderItem?.results || []),
       DocumentCurrency: order.DocumentCurrency || 'INR',
       PurchasingProcessingStatus: order.PurchasingProcessingStatus,
       to_PurchaseOrderItem: order.to_PurchaseOrderItem || { results: [] }
@@ -90,6 +126,11 @@ router.get('/', authMiddleware, async (req, res) => {
     }
 
     const combinedOrders = [...transformedOrders, ...schedulingAgreements];
+
+    const supplierNames = await getSupplierNames(combinedOrders.map((o) => o.Supplier));
+    combinedOrders.forEach((o) => {
+      o.SupplierName = supplierNames.get(o.Supplier) || '';
+    });
 
     res.json({
       success: true,
@@ -148,6 +189,7 @@ router.get('/:id', authMiddleware, async (req, res) => {
       success: true,
       data: {
         ...order,
+        TotalAmount: purchaseOrderTotal(items),
         SupplierName: await getSupplierName(order.Supplier),
         DeliveryAddress: addrItem
           ? [addrItem.DeliveryAddressFullName || addrItem.DeliveryAddressName,

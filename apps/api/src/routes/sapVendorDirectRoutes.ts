@@ -31,33 +31,61 @@ router.get('/vendors/complete/:id', authMiddleware, async (req, res) => {
   }
 });
 
+// The full vendor list takes ~15s to pull from SAP (2000+ vendors with
+// address/email/tax expanded) and vendor master data changes rarely, so the
+// unfiltered list is cached briefly. ?refresh=1 bypasses it.
+const VENDOR_CACHE_MS = 10 * 60 * 1000;
+let vendorListCache: { at: number; data: any[] } | null = null;
+
 // Get vendor list (simple)
 router.get('/vendors', authMiddleware, async (req, res) => {
   try {
-    const { limit = 200, search = '' } = req.query;
+    // No limit by default - admin needs every vendor. `limit` still caps it if passed.
+    const { limit, search = '', refresh } = req.query;
+    const cacheable = !limit && !search;
+
+    if (cacheable && !refresh && vendorListCache && Date.now() - vendorListCache.at < VENDOR_CACHE_MS) {
+      return res.json({
+        success: true,
+        data: vendorListCache.data,
+        source: 'SAP Live (cached)',
+        cachedAt: new Date(vendorListCache.at).toISOString(),
+        count: vendorListCache.data.length
+      });
+    }
+    const max = limit ? parseInt(limit as string, 10) : Infinity;
+    const pageSize = 500;
     const sapAuth = SAPAuth.getInstance();
     const client = sapAuth.getClient();
 
     let filter = "BusinessPartnerCategory eq '2'";
     if (search) {
-      filter += ` and (contains(BusinessPartnerName, '${search}') or contains(BusinessPartner, '${search}'))`;
+      // Keep quotes out of the OData string literal
+      const term = String(search).replace(/'/g, "''");
+      filter += ` and (substringof('${term}', BusinessPartnerName) or substringof('${term}', BusinessPartner))`;
     }
 
-    const response = await client.get(
-      '/sap/opu/odata/sap/API_BUSINESS_PARTNER/A_BusinessPartner',
-      {
-        params: {
-          $format: 'json',
-          $top: parseInt(limit as string),
-          $filter: filter,
-          $expand: 'to_BusinessPartnerAddress,to_BusinessPartnerAddress/to_EmailAddress,to_BusinessPartnerTax',
-          $orderby: 'BusinessPartnerName asc'
+    // SAP caps a single response, so page through with $skip.
+    const vendors: any[] = [];
+    while (vendors.length < max) {
+      const response = await client.get(
+        '/sap/opu/odata/sap/API_BUSINESS_PARTNER/A_BusinessPartner',
+        {
+          params: {
+            $format: 'json',
+            $top: Math.min(pageSize, max - vendors.length),
+            $skip: vendors.length,
+            $filter: filter,
+            $expand: 'to_BusinessPartnerAddress,to_BusinessPartnerAddress/to_EmailAddress,to_BusinessPartnerTax',
+            $orderby: 'BusinessPartnerName asc'
+          }
         }
-      }
-    );
+      );
+      const page = response.data.d?.results || [];
+      vendors.push(...page);
+      if (page.length < pageSize) break;
+    }
 
-    const vendors = response.data.d?.results || [];
-    
     const transformedVendors = vendors.map((vendor: any) => {
       const address = vendor.to_BusinessPartnerAddress?.results?.[0];
       const emails = address?.to_EmailAddress?.results || [];
@@ -66,6 +94,7 @@ router.get('/vendors', authMiddleware, async (req, res) => {
         BusinessPartner: vendor.BusinessPartner,
         BusinessPartnerName: vendor.BusinessPartnerName || vendor.OrganizationBPName1,
         CityName: address?.CityName || null,
+        Region: address?.Region || null,
         Country: address?.Country || null,
         EmailAddress: defaultEmail?.EmailAddress || null,
         TaxNumber: vendor.to_BusinessPartnerTax?.results?.[0]?.BPTaxNumber || vendor.TaxNumber || null,
@@ -74,10 +103,15 @@ router.get('/vendors', authMiddleware, async (req, res) => {
       };
     });
 
+    if (cacheable) {
+      vendorListCache = { at: Date.now(), data: transformedVendors };
+    }
+
     res.json({
       success: true,
       data: transformedVendors,
       source: 'SAP Live',
+      cachedAt: new Date().toISOString(),
       count: transformedVendors.length
     });
   } catch (error: any) {

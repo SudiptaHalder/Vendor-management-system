@@ -757,7 +757,9 @@ interface EDIInvoice {
     materialCode: string
     materialDesc: string
     uom: string
-    poQty: number
+    poQty: number // remaining balance - the most that can still be invoiced
+    orderedQty: number
+    invoicedQty: number // already on earlier EDIs
     unitPrice: number
     sapTotalPrice: number
     invoiceQty: number
@@ -863,7 +865,29 @@ export default function EDIManualPage() {
       const data = await response.json()
       
       if (data.success) {
-        setPurchaseOrders(data.data || [])
+        // Only POs that can still be delivered against - completed (fully
+        // delivered) and cancelled ones can't take a new EDI.
+        let openOrders = (data.data || []).filter(
+          (po: PurchaseOrder) => po.status !== 'completed' && po.status !== 'cancelled'
+        )
+
+        // Also hide POs that are fully invoiced already (every EDI deducts
+        // from the balance) but not yet marked completed in SAP. If the
+        // balance lookup fails, fall back to the status filter alone.
+        try {
+          const balanceRes = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/vendor/edi/balances`, {
+            headers: { 'Authorization': `Bearer ${token}` }
+          })
+          const balanceData = await balanceRes.json()
+          if (balanceData.success) {
+            const remainingByPo: Record<string, number> = balanceData.data
+            openOrders = openOrders.filter((po: PurchaseOrder) => (remainingByPo[po.poNumber] ?? 1) > 0)
+          }
+        } catch (balanceError) {
+          console.error('Could not load PO balances:', balanceError)
+        }
+
+        setPurchaseOrders(openOrders)
       } else {
         setError(data.error || 'Failed to fetch purchase orders')
       }
@@ -875,39 +899,78 @@ export default function EDIManualPage() {
     }
   }
 
-  const handlePONumberChange = (poNumber: string) => {
+  const [balanceLoading, setBalanceLoading] = useState(false)
+  const [balanceMessage, setBalanceMessage] = useState('')
+
+  const handlePONumberChange = async (poNumber: string) => {
     const selectedPO = purchaseOrders.find(po => po.poNumber === poNumber) || null
-
-    const lineItemsData = selectedPO?.lineItems.map((item) => {
-      const unitPrice = safeNumber(item.unitPrice)
-      const quantity = safeNumber(item.quantity)
-      const sapTotalPrice = unitPrice * quantity
-      
-      return {
-        lineItemId: item.id || '',
-        materialCode: item.materialCode || '',
-        materialDesc: item.materialDesc || '',
-        uom: item.uom || '',
-        poQty: quantity,
-        unitPrice: unitPrice,
-        sapTotalPrice: sapTotalPrice,
-        invoiceQty: 0,
-        enteredTotalPrice: 0,
-        isVerified: false,
-        isValid: false,
-        errorMessage: '',
-        deliveryDate: item.deliveryDate || null
-      }
-    }) || []
-
-    setFormData({
+    const baseForm = {
       ...formData,
       poNumber,
       selectedPO,
-      lineItemsData,
+      lineItemsData: [] as EDIInvoice['lineItemsData'],
       invoiceNo: formData.invoiceNo || `INV-${Date.now()}`,
       invoiceDate: formData.invoiceDate || new Date().toISOString().split('T')[0]
-    })
+    }
+    setBalanceMessage('')
+    setFormData(baseForm)
+    if (!selectedPO) return
+
+    // Balance per line comes from SAP: ordered minus every EDI already
+    // submitted. The vendor can only invoice up to that.
+    setBalanceLoading(true)
+    let balances: Record<string, { ordered: number; invoiced: number; remaining: number; uom: string }> = {}
+    try {
+      const token = localStorage.getItem('vendorToken')
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/vendor/edi/remaining/${encodeURIComponent(poNumber)}`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      })
+      const data = await response.json()
+      if (!data.success) {
+        setBalanceMessage(data.error || 'Could not load remaining quantities for this PO')
+        return
+      }
+      balances = data.data
+    } catch (err) {
+      console.error('Error loading PO balance:', err)
+      setBalanceMessage('Could not load remaining quantities for this PO')
+      return
+    } finally {
+      setBalanceLoading(false)
+    }
+
+    const lineItemsData = selectedPO.lineItems
+      .map((item) => {
+        const balance = balances[item.id]
+        const unitPrice = safeNumber(item.unitPrice)
+        const remaining = balance ? safeNumber(balance.remaining) : 0
+
+        return {
+          lineItemId: item.id || '',
+          materialCode: item.materialCode || '',
+          materialDesc: item.materialDesc || '',
+          uom: balance?.uom || item.uom || '',
+          poQty: remaining,
+          orderedQty: balance ? safeNumber(balance.ordered) : safeNumber(item.quantity),
+          invoicedQty: balance ? safeNumber(balance.invoiced) : 0,
+          unitPrice: unitPrice,
+          sapTotalPrice: unitPrice * remaining,
+          invoiceQty: 0,
+          enteredTotalPrice: 0,
+          isVerified: false,
+          isValid: false,
+          errorMessage: '',
+          deliveryDate: item.deliveryDate || null
+        }
+      })
+      // Fully invoiced lines have nothing left to deliver
+      .filter((line) => line.poQty > 0)
+
+    if (lineItemsData.length === 0) {
+      setBalanceMessage('Everything on this PO has already been invoiced - there is no quantity left to create an EDI for.')
+    }
+
+    setFormData({ ...baseForm, lineItemsData })
   }
 
   const handleInvoiceQtyChange = (index: number, value: number) => {
@@ -918,7 +981,7 @@ export default function EDIManualPage() {
     let invoiceQty = value
     if (invoiceQty > maxQty) {
       invoiceQty = maxQty
-      alert(`Invoice quantity cannot exceed PO quantity (${maxQty})`)
+      alert(`Invoice quantity cannot exceed the remaining PO quantity (${maxQty} ${item.uom}). Ordered ${item.orderedQty}, already invoiced ${item.invoicedQty}.`)
     }
 
     item.invoiceQty = invoiceQty
@@ -1049,6 +1112,7 @@ export default function EDIManualPage() {
 
   const resetForm = () => {
     setShowForm(false)
+    setBalanceMessage('')
     setFormData({
       invoiceNo: '',
       invoiceDate: '',
@@ -1120,8 +1184,8 @@ export default function EDIManualPage() {
         {!loading && purchaseOrders.length === 0 && !showForm && !formData.isSubmitted && !error && (
           <div className="bg-white dark:bg-gray-900 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-8 text-center">
             <Package size={40} className="mx-auto mb-3 text-gray-400 dark:text-gray-500" />
-            <h3 className="text-base font-medium text-gray-900 dark:text-gray-100 mb-1">No Purchase Orders Found</h3>
-            <p className="text-sm text-gray-500 dark:text-gray-400">You don't have any purchase orders to create EDI for.</p>
+            <h3 className="text-base font-medium text-gray-900 dark:text-gray-100 mb-1">No Open Purchase Orders</h3>
+            <p className="text-sm text-gray-500 dark:text-gray-400">You don't have any open purchase orders to create EDI for. Completed and cancelled POs are not shown.</p>
             <button
               onClick={fetchPurchaseOrders}
               className="mt-4 px-4 py-2 text-sm text-green-600 dark:text-green-400 border border-green-200 dark:border-green-800 rounded-lg hover:bg-green-50 dark:hover:bg-green-900/20"
@@ -1209,6 +1273,16 @@ export default function EDIManualPage() {
                   This is an Open PO (Scheduling Agreement) - each line below is one month's scheduled delivery, not a one-time order.
                 </p>
               )}
+              {balanceLoading && (
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400 flex items-center">
+                  <RefreshCw size={12} className="animate-spin mr-1" /> Checking remaining quantities in SAP...
+                </p>
+              )}
+              {balanceMessage && !balanceLoading && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-400 flex items-center">
+                  <AlertCircle size={12} className="mr-1 flex-shrink-0" /> {balanceMessage}
+                </p>
+              )}
             </div>
 
             {/* Line Items Table */}
@@ -1225,7 +1299,7 @@ export default function EDIManualPage() {
                         {formData.selectedPO?.isSchedulingAgreement && (
                           <th className="px-2 py-1.5 text-left w-24">Delivery Date</th>
                         )}
-                        <th className="px-2 py-1.5 text-right w-14">PO Qty</th>
+                        <th className="px-2 py-1.5 text-right w-20" title="Remaining quantity you can still invoice, out of the ordered quantity">Balance Qty</th>
                         <th className="px-2 py-1.5 text-right w-16">Unit Price</th>
                         <th className="px-2 py-1.5 text-right w-20">Invoice Qty</th>
                         <th className="px-2 py-1.5 text-right w-24">Entered Total</th>
@@ -1247,7 +1321,10 @@ export default function EDIManualPage() {
                             {formData.selectedPO?.isSchedulingAgreement && (
                               <td className="px-2 py-1.5 whitespace-nowrap">{parseSAPDate(item.deliveryDate)}</td>
                             )}
-                            <td className="px-2 py-1.5 text-right font-medium">{item.poQty}</td>
+                            <td className="px-2 py-1.5 text-right whitespace-nowrap" title={`Ordered ${item.orderedQty}, already invoiced ${item.invoicedQty}`}>
+                              <span className="font-medium">{item.poQty}</span>
+                              <span className="block text-[10px] text-gray-500 dark:text-gray-400">of {item.orderedQty}</span>
+                            </td>
                             <td className="px-2 py-1.5 text-right">₹{formatCurrency(item.unitPrice)}</td>
                             <td className="px-2 py-1.5">
                               <input

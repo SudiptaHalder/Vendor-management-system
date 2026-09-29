@@ -320,6 +320,10 @@ app.use('/api/cron', cronRoutes)
 // ============= VENDOR ROUTES (Use their own middleware) =============
 app.use('/api/vendor/sap-purchase-orders', vendorSAPPurchaseOrdersRoutes)
 app.use('/api/vendor/edi', vendorEdiRoutes)
+// Vendor's own routes (login/invitation are public, the rest use
+// vendorMiddleware) - must be mounted before the admin-only guard below,
+// which now rejects vendor tokens.
+app.use('/api/vendor', vendorAuthRoutes)
 
 // ============= AUTH MIDDLEWARE - APPLIED TO ALL PROTECTED ROUTES =============
 // Note: This applies to all /api/* routes EXCEPT those registered above
@@ -338,7 +342,6 @@ app.use('/api/vendors/upload/po', vendorUploadRoutes)
 app.use('/api/vendors/upload/master', vendorMasterUploadRoutes)
 app.use('/api/vendor-management', vendorManagementRoutes)
 app.use('/api/po-upload', poUploadRoutes)
-app.use('/api/vendor', vendorAuthRoutes)
 app.use('/api/erp', erpRoutes)
 app.use('/api/sap', sapVendorDirectRoutes)
 

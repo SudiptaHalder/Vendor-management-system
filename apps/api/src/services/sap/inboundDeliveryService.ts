@@ -85,10 +85,17 @@ export async function createInboundDeliveryFromEDI(params: CreateAsnParams): Pro
   // that stay unset until explicitly confirmed - this action sets both to
   // the same value the vendor entered, in the item's sales unit (uom).
   const createdItems = response?.d?.to_DeliveryDocumentItem?.results || [];
+  // Several requested lines can share a PO item (e.g. two schedule lines of
+  // the same scheduling agreement item). Matching on the item number alone
+  // used to hit the first created line every time - confirming it twice and
+  // never confirming the others. Each created line is claimed once, in order.
+  const claimed = new Set<any>();
+  const samePoItem = (a: string, b: string) => parseInt(a, 10) === parseInt(b, 10);
   for (const requested of lineItems) {
     const createdItem = createdItems.find(
-      (i: any) => i.ReferenceSDDocumentItem === requested.poItemNumber
+      (i: any) => !claimed.has(i) && samePoItem(i.ReferenceSDDocumentItem, requested.poItemNumber)
     );
+    if (createdItem) claimed.add(createdItem);
     if (!createdItem) {
       console.warn(`⚠️ Could not match created delivery item for PO item ${requested.poItemNumber} - skipping putaway/delivery quantity confirmation`);
       continue;
