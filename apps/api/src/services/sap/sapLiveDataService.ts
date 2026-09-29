@@ -1,4 +1,5 @@
 import { SAPAuth } from './sapAuth';
+import { getSchedulingAgreementCount } from './schedulingAgreementService';
 
 export class SAPLiveDataService {
   private sapClient;
@@ -85,8 +86,18 @@ export class SAPLiveDataService {
         }
       );
       
-      const count = response.data.d?.__count || 0;
-      return parseInt(count);
+      const poCount = parseInt(response.data.d?.__count || 0);
+
+      // Scheduling agreements (55-series) live in a separate SAP API but are
+      // shown as POs everywhere else in VMS, so count them here too.
+      let saCount = 0;
+      try {
+        saCount = await getSchedulingAgreementCount();
+      } catch (schedError: any) {
+        console.error('⚠️ Could not count scheduling agreements:', schedError.message);
+      }
+
+      return poCount + saCount;
     } catch (error) {
       console.error('Error fetching live SAP purchase orders count:', error);
       return 0;

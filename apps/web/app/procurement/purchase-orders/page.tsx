@@ -109,7 +109,7 @@ export default function AdminPurchaseOrdersPage() {
         return
       }
 
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/sap/purchase-orders?limit=200`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/sap/purchase-orders`, {
         headers: {
           'Authorization': `Bearer ${authToken}`,
           'Content-Type': 'application/json'
@@ -140,14 +140,18 @@ export default function AdminPurchaseOrdersPage() {
             plantCode: po.Plant || '',
             poType: po.PurchaseOrderType || 'Standard',
             poCreateDate: po.PurchaseOrderDate,
-            status: allItemsDelivered ? 'completed' : mapSAPStatus(po.PurchasingProcessingStatus),
+            // Scheduling agreements arrive with status already resolved -
+            // their SAP status codes don't match the PO ones below.
+            status: po.isSchedulingAgreement
+              ? po.status
+              : allItemsDelivered ? 'completed' : mapSAPStatus(po.PurchasingProcessingStatus),
             totalAmount: po.TotalAmount,
             currency: po.DocumentCurrency,
             lineItems: items.map((item: any) => ({
               id: item.PurchaseOrderItem,
               lineNumber: parseInt(item.PurchaseOrderItem) || 0,
               materialCode: item.Material,
-              materialDesc: item.MaterialName || item.Material,
+              materialDesc: item.MaterialName || item.PurchaseOrderItemText || item.Material,
               uom: item.OrderUnit,
               quantity: item.OrderQuantity,
               unitPrice: item.NetPriceAmount,

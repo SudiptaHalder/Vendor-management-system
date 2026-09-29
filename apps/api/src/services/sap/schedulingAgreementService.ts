@@ -151,6 +151,112 @@ export async function getSchedulingAgreementByNumber(saNumber: string): Promise<
   return transformSchedulingAgreement(sa);
 }
 
+/**
+ * Shapes a raw scheduling agreement like a raw A_PurchaseOrder record, so
+ * the admin portal (which renders SAP PO field names directly) can list and
+ * open 55-series agreements without a separate code path. `status` is the
+ * already-resolved VMS status, since SA status codes differ from PO ones.
+ */
+function toPurchaseOrderShape(sa: any) {
+  const transformed = transformSchedulingAgreement(sa);
+  const items = sa.to_SchedgAgrmtItm?.results || [];
+
+  return {
+    PurchaseOrder: sa.SchedulingAgreement,
+    PurchaseOrderType: sa.PurchasingDocumentType || 'Scheduling Agreement',
+    Supplier: sa.Supplier,
+    SupplierName: '',
+    PurchaseOrderDate: sa.PurchasingDocumentOrderDate || null,
+    TotalAmount: transformed.totalAmount,
+    DocumentCurrency: transformed.currency,
+    CompanyCode: sa.CompanyCode,
+    PurchasingOrganization: sa.PurchasingOrganization,
+    PurchasingGroup: sa.PurchasingGroup,
+    PaymentTerms: sa.PaymentTerms,
+    CreatedByUser: sa.CreatedByUser,
+    CreationDate: sa.CreationDate,
+    Plant: transformed.plantCode,
+    status: transformed.status,
+    isSchedulingAgreement: true,
+    to_PurchaseOrderItem: {
+      results: items.map((item: any) => {
+        const lines = item.to_SchAgrmtSchLine?.results || [];
+        const planned = lines.reduce((sum: number, l: any) => sum + parseSAPNumber(l.ScheduleLineOrderQuantity), 0);
+        const delivered = lines.reduce((sum: number, l: any) => sum + parseSAPNumber(l.PrevDelivQtyOfScheduleLine), 0);
+
+        return {
+          PurchaseOrderItem: item.SchedulingAgreementItem,
+          Material: item.Material,
+          MaterialGroup: item.MaterialGroup,
+          Plant: item.Plant,
+          StorageLocation: item.StorageLocation,
+          OrderQuantity: planned || parseSAPNumber(item.TargetQuantity),
+          OrderUnit: item.OrderQuantityUnit,
+          PurchaseOrderQuantityUnit: item.OrderQuantityUnit,
+          NetPriceAmount: parseSAPNumber(item.NetPriceAmount),
+          PurchaseOrderItemText: item.PurchasingDocumentItemText || item.Material,
+          SupplierMaterialNumber: item.SupplierMaterialNumber,
+          TaxCode: item.TaxCode,
+          IsCompletelyDelivered: lines.length > 0 && delivered >= planned
+        };
+      })
+    }
+  };
+}
+
+export async function getSchedulingAgreementCount(): Promise<number> {
+  const response = await getClient().get(`${SCHED_AGRMT_BASE}/A_SchAgrmtHeader/$count`);
+  return parseInt(response.data, 10) || 0;
+}
+
+// Pages through every agreement (SAP caps a single response), up to `max`.
+export async function getAllSchedulingAgreementsAsPurchaseOrders(max: number = Infinity) {
+  const client = getClient();
+  const pageSize = 200;
+  const results: any[] = [];
+
+  while (results.length < max) {
+    const response = await client.get(`${SCHED_AGRMT_BASE}/A_SchAgrmtHeader`, {
+      params: {
+        $format: 'json',
+        $expand: 'to_SchedgAgrmtItm/to_SchAgrmtSchLine',
+        $top: Math.min(pageSize, max - results.length),
+        $skip: results.length
+      }
+    });
+    const page = response.data.d?.results || [];
+    results.push(...page);
+    if (page.length < pageSize) break;
+  }
+
+  return results.map(toPurchaseOrderShape);
+}
+
+export async function getSchedulingAgreementAsPurchaseOrder(saNumber: string) {
+  const client = getClient();
+  const response = await client.get(`${SCHED_AGRMT_BASE}/A_SchAgrmtHeader('${saNumber}')`, {
+    params: {
+      $format: 'json',
+      $expand: 'to_SchedgAgrmtItm/to_SchAgrmtSchLine,to_SchedgAgrmtItm/to_SchedgAgrmtDeliveryAddress'
+    }
+  });
+
+  const sa = response.data.d;
+  if (!sa) return null;
+
+  // Delivery address is per item; the first item's is shown on the header.
+  const firstItem = sa.to_SchedgAgrmtItm?.results?.[0];
+  const rawAddr = firstItem?.to_SchedgAgrmtDeliveryAddress;
+  const addr = rawAddr?.results ? rawAddr.results[0] : rawAddr;
+
+  return {
+    ...toPurchaseOrderShape(sa),
+    DeliveryAddress: [addr?.FullName, [addr?.StreetName, addr?.HouseNumber].filter(Boolean).join(' ')].filter(Boolean).join(', ') || undefined,
+    DeliveryCity: [addr?.CityName, addr?.PostalCode, addr?.Region].filter(Boolean).join(', ') || undefined,
+    DeliveryCountry: addr?.Country || undefined
+  };
+}
+
 export interface AmendmentRecord {
   schedulingAgreement: string;
   schedulingAgreementItem: string;

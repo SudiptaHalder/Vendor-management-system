@@ -338,10 +338,11 @@ export default function DashboardPage() {
   const [user, setUser] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
-  const [sapData, setSapData] = useState({
-    vendors: { count: 2039, source: 'SAP Live' },
-    purchaseOrders: { count: 500, source: 'SAP Live' },
-    materialDocuments: { count: 0, source: 'SAP Live' }
+  // null = not loaded yet (or failed) - rendered as "—", never a placeholder number
+  const [sapData, setSapData] = useState<Record<'vendors' | 'purchaseOrders' | 'materialDocuments', { count: number | null, source: string }>>({
+    vendors: { count: null, source: 'SAP Live' },
+    purchaseOrders: { count: null, source: 'SAP Live' },
+    materialDocuments: { count: null, source: 'SAP Live' }
   })
   const [error, setError] = useState('')
 
@@ -376,37 +377,36 @@ export default function DashboardPage() {
     setRefreshing(true)
     setError('')
 
+    // Each count loads independently - one failing call shouldn't blank the
+    // others, and a failure shows "—" rather than a made-up number.
+    const fetchCount = (path: string) =>
+      fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/sap/live/${path}/count`, {
+        headers: { 'Authorization': `Bearer ${authToken}` }
+      })
+        .then((res) => res.json())
+        .catch(() => ({ success: false }))
+
     try {
-      const [vendorsRes, posRes, docsRes] = await Promise.all([
-        fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/sap/live/vendors/count`, {
-          headers: { 'Authorization': `Bearer ${authToken}` }
-        }),
-        fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/sap/live/purchase-orders/count`, {
-          headers: { 'Authorization': `Bearer ${authToken}` }
-        }),
-        fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/sap/live/material-documents/count`, {
-          headers: { 'Authorization': `Bearer ${authToken}` }
-        })
+      const [vendorsData, posData, docsData] = await Promise.all([
+        fetchCount('vendors'),
+        fetchCount('purchase-orders'),
+        fetchCount('material-documents')
       ])
 
-      const vendorsData = await vendorsRes.json()
-      const posData = await posRes.json()
-      const docsData = await docsRes.json()
+      const toStat = (data: any) => ({
+        count: data.success ? (data.data?.count ?? null) : null,
+        source: data.success ? 'SAP Live' : 'Unavailable'
+      })
 
       setSapData({
-        vendors: { 
-          count: vendorsData.data?.count || 2039, 
-          source: vendorsData.success ? 'SAP Live' : 'Cached' 
-        },
-        purchaseOrders: { 
-          count: posData.data?.count || 500, 
-          source: posData.success ? 'SAP Live' : 'Cached' 
-        },
-        materialDocuments: { 
-          count: docsData.data?.count || 0, 
-          source: docsData.success ? 'SAP Live' : 'Cached' 
-        }
+        vendors: toStat(vendorsData),
+        purchaseOrders: toStat(posData),
+        materialDocuments: toStat(docsData)
       })
+
+      if (!vendorsData.success || !posData.success || !docsData.success) {
+        setError('Some SAP data could not be loaded')
+      }
     } catch (err: any) {
       console.error('Error fetching live SAP data:', err)
       setError('Using cached data')
@@ -444,7 +444,7 @@ export default function DashboardPage() {
             <p className="text-gray-500 dark:text-gray-400">Live data from SAP S/4HANA Cloud</p>
             <span className="flex items-center text-xs bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-300 px-2 py-1 rounded-full">
               <Zap size={12} className="mr-1" />
-              {sapData.vendors.source === 'SAP Live' ? 'SAP Live' : 'Cached'}
+              {sapData.vendors.source === 'SAP Live' ? 'SAP Live' : 'SAP Unavailable'}
             </span>
           </div>
         </div>
@@ -486,7 +486,7 @@ export default function DashboardPage() {
             </span>
           </div>
           <p className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Total Vendors</p>
-          <p className="text-3xl font-bold text-gray-900 dark:text-gray-100">{sapData.vendors.count.toLocaleString()}</p>
+          <p className="text-3xl font-bold text-gray-900 dark:text-gray-100">{sapData.vendors.count?.toLocaleString() ?? '—'}</p>
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">From SAP Business Partner API</p>
         </div>
 
@@ -501,7 +501,7 @@ export default function DashboardPage() {
             </span>
           </div>
           <p className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Purchase Orders</p>
-          <p className="text-3xl font-bold text-gray-900 dark:text-gray-100">{sapData.purchaseOrders.count.toLocaleString()}</p>
+          <p className="text-3xl font-bold text-gray-900 dark:text-gray-100">{sapData.purchaseOrders.count?.toLocaleString() ?? '—'}</p>
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">From SAP Purchase Order API</p>
         </div>
 
@@ -516,7 +516,7 @@ export default function DashboardPage() {
             </span>
           </div>
           <p className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Material Documents</p>
-          <p className="text-3xl font-bold text-gray-900 dark:text-gray-100">{sapData.materialDocuments.count.toLocaleString()}</p>
+          <p className="text-3xl font-bold text-gray-900 dark:text-gray-100">{sapData.materialDocuments.count?.toLocaleString() ?? '—'}</p>
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">From SAP Material Document API</p>
         </div>
       </div>
@@ -595,21 +595,21 @@ export default function DashboardPage() {
           <div className="flex items-center p-3 bg-blue-50 dark:bg-blue-900/20 rounded-xl">
             <Building2 className="w-5 h-5 text-blue-600 dark:text-blue-400 mr-3" />
             <div>
-              <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{sapData.vendors.count.toLocaleString()} Vendors</p>
+              <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{sapData.vendors.count?.toLocaleString() ?? '—'} Vendors</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">From Business Partner API</p>
             </div>
           </div>
           <div className="flex items-center p-3 bg-green-50 dark:bg-green-900/20 rounded-xl">
             <Package className="w-5 h-5 text-green-600 dark:text-green-400 mr-3" />
             <div>
-              <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{sapData.purchaseOrders.count.toLocaleString()} Purchase Orders</p>
+              <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{sapData.purchaseOrders.count?.toLocaleString() ?? '—'} Purchase Orders</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">From Purchase Order API</p>
             </div>
           </div>
           <div className="flex items-center p-3 bg-purple-50 dark:bg-purple-900/20 rounded-xl">
             <FileText className="w-5 h-5 text-purple-600 dark:text-purple-400 mr-3" />
             <div>
-              <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{sapData.materialDocuments.count.toLocaleString()} Material Documents</p>
+              <p className="text-sm font-medium text-gray-900 dark:text-gray-100">{sapData.materialDocuments.count?.toLocaleString() ?? '—'} Material Documents</p>
               <p className="text-xs text-gray-500 dark:text-gray-400">From Material Document API</p>
             </div>
           </div>
