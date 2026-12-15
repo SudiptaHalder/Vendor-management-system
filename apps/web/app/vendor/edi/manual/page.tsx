@@ -1070,9 +1070,12 @@ export default function EDIManualPage() {
           poNumber: formData.poNumber,
           vehicleNo: formData.vehicleNo,
           invoiceNo: formData.invoiceNo,
+          invoiceDate: formData.invoiceDate,
           lineItems: formData.lineItemsData.map(item => ({
             poItemNumber: item.lineItemId,
-            quantity: item.invoiceQty
+            quantity: item.invoiceQty,
+            // Stored with the invoice so admin sees what the vendor billed
+            totalPrice: item.enteredTotalPrice
           }))
         })
       })

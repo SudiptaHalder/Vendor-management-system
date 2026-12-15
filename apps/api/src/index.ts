@@ -235,6 +235,7 @@ import erpRoutes from './routes/erp.routes'
 
 import sapVendorDirectRoutes from './routes/sapVendorDirectRoutes'
 import sapPurchaseOrderRoutes from './routes/sapPurchaseOrderRoutes'
+import ediInvoiceRoutes from './routes/ediInvoice.routes'
 // Admin Sync Routes
 import vendorSAPPurchaseOrdersRoutes from './routes/vendor/sap-purchase-orders.routes'
 import vendorEdiRoutes from './routes/vendor/edi.routes'
@@ -343,6 +344,7 @@ app.use('/api/vendors/upload/master', vendorMasterUploadRoutes)
 app.use('/api/vendor-management', vendorManagementRoutes)
 app.use('/api/po-upload', poUploadRoutes)
 app.use('/api/erp', erpRoutes)
+app.use('/api/edi-invoices', ediInvoiceRoutes)
 app.use('/api/sap', sapVendorDirectRoutes)
 
 // Admin Sync Routes (Protected)

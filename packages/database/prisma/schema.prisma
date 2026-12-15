@@ -25,24 +25,24 @@ model users {
 }
 
 model vendors {
-  id             String               @id @default(cuid())
-  supplierCode   String               @unique
-  supplierName   String
-  email          String?
-  plantCode      String?
-  status         String               @default("active")
-  createdAt      DateTime             @default(now())
-  updatedAt      DateTime             @updatedAt
-  sapCode        String?
-  sapSyncStatus  String?              @default("pending")
-  sapLastSyncAt  DateTime?            @db.Timestamp(6)
-  sapPayload     String?
-  sapError       String?
-  purchaseOrders purchase_orders[]
-  credentials    vendor_credentials?
-  invitations    vendor_invitations[]
-  masterData     VendorMaster?
-  uploadRecords  vendor_upload_data[]
+  id                   String               @id @default(cuid())
+  supplierCode         String               @unique
+  supplierName         String
+  email                String?
+  plantCode            String?
+  status               String               @default("active")
+  createdAt            DateTime             @default(now())
+  updatedAt            DateTime             @updatedAt
+  sapCode              String?
+  sapSyncStatus        String?              @default("pending")
+  sapLastSyncAt        DateTime?            @db.Timestamp(6)
+  sapPayload           String?
+  sapError             String?
+  purchaseOrders       purchase_orders[]
+  credentials          vendor_credentials?
+  invitations          vendor_invitations[]
+  masterData           VendorMaster?
+  uploadRecords        vendor_upload_data[]
   gstn                 String?
   contactName          String?
   addressLine1         String?
@@ -55,6 +55,7 @@ model vendors {
   businessPartnerType  String?
   sapBusinessPartnerId String?
   lastSyncAt           DateTime?
+
   @@map("vendors")
 }
 
@@ -447,15 +448,58 @@ model sap_configuration {
   @@map("sap_configuration")
 }
 
+// Invoices submitted by vendors through Manual EDI. SAP's Inbound Delivery
+// (deliveryDocument) holds the logistics side only - invoice date, prices
+// and totals exist nowhere else, so they're kept here for the admin portal.
+model edi_invoices {
+  id                    String              @id @default(dbgenerated("(gen_random_uuid())::text"))
+  invoiceNumber         String
+  invoiceDate           DateTime?           @db.Date
+  supplierCode          String
+  supplierName          String?
+  poNumber              String
+  isSchedulingAgreement Boolean             @default(false)
+  deliveryDocument      String              @unique
+  vehicleNo             String?
+  currency              String              @default("INR")
+  totalAmount           Decimal?            @db.Decimal(19, 2)
+  status                String              @default("submitted")
+  // "vms" = submitted through the portal; "sap_import" = pre-existing SAP
+  // delivery imported without invoice date/prices
+  source                String              @default("vms")
+  // Goods receipt posted to SAP from the admin portal (zhttp_material_grn).
+  // grnStatus: null = not posted yet, "posted", or "failed" (see grnMessage)
+  grnStatus             String?
+  grnMaterialDocument   String?
+  grnMaterialDocYear    String?
+  grnPostedAt           DateTime?           @db.Timestamp(6)
+  grnPostedBy           String?
+  grnMessage            String?
+  submittedAt           DateTime            @default(now()) @db.Timestamp(6)
+  createdAt             DateTime            @default(now()) @db.Timestamp(6)
+  updatedAt             DateTime            @default(now()) @updatedAt @db.Timestamp(6)
+  lines                 edi_invoice_lines[]
 
+  @@index([supplierCode, invoiceNumber], map: "idx_edi_invoices_supplier_invoice")
+  @@index([poNumber], map: "idx_edi_invoices_ponumber")
+  @@index([submittedAt], map: "idx_edi_invoices_submittedat")
+  @@map("edi_invoices")
+}
 
+model edi_invoice_lines {
+  id           String       @id @default(dbgenerated("(gen_random_uuid())::text"))
+  invoiceId    String
+  lineId       String
+  poItemNumber String
+  materialCode String?
+  materialDesc String?
+  uom          String?
+  plantCode    String?
+  quantity     Decimal      @db.Decimal(19, 3)
+  unitPrice    Decimal?     @db.Decimal(19, 4)
+  lineTotal    Decimal?     @db.Decimal(19, 2)
+  invoice      edi_invoices @relation(fields: [invoiceId], references: [id], onDelete: Cascade, map: "fk_edi_invoice_lines_invoice")
 
-
-
-
-
-
-
-
-
-
+  @@index([invoiceId], map: "idx_edi_invoice_lines_invoiceid")
+  @@map("edi_invoice_lines")
+}

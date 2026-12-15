@@ -192,6 +192,7 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen: boolean; setIsO
       name: 'Reports',
       icon: BarChart3,
       submenu: [
+        { name: 'Invoice Generated Report', href: '/reports/invoices', icon: FileText },
         { name: 'Vendor Reports', href: '/reports/vendors', icon: FileText },
         { name: 'Financial Reports', href: '/reports/financial', icon: FileText },
         { name: 'Project Reports', href: '/reports/projects', icon: FileText },

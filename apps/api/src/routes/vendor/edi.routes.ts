@@ -3,6 +3,8 @@ import { vendorMiddleware } from '../../middleware/vendor.middleware';
 import { authMiddleware } from '../../middleware/auth.middleware';
 import { SAPAuth } from '../../services/sap/shared/sapAuth';
 import { createInboundDeliveryFromEDI } from '../../services/sap/inboundDeliveryService';
+import { findDuplicateInvoice, saveSubmittedInvoice } from '../../services/ediInvoiceService';
+import { getInvoiceGrnByDelivery } from '../../services/grnService';
 import {
   isSchedulingAgreementNumber,
   getSchedulingAgreementByNumber,
@@ -32,6 +34,8 @@ interface EdiLine {
   materialCode: string;
   uom: string;
   plantCode: string | null;
+  materialDesc: string | null;
+  unitPrice: number; // SAP net price per 1 unit
   balance: LineBalance;
 }
 
@@ -74,6 +78,8 @@ async function loadOpenPoLines(poNumber: string, vendorId: string): Promise<{ is
         materialCode: line.materialCode || '',
         uom: line.uom || '',
         plantCode: sa.plantCode,
+        materialDesc: line.materialDesc,
+        unitPrice: line.unitPrice,
         balance: balances[line.id]
       }))
     };
@@ -113,6 +119,9 @@ async function loadOpenPoLines(poNumber: string, vendorId: string): Promise<{ is
       uom: item.PurchaseOrderQuantityUnit || '',
       // Plant only exists on the item, not the PO header.
       plantCode: item.Plant || null,
+      materialDesc: item.PurchaseOrderItemText || null,
+      // NetPriceAmount is per NetPriceQuantity units (usually 1)
+      unitPrice: (parseFloat(item.NetPriceAmount) || 0) / (parseFloat(item.NetPriceQuantity) || 1),
       balance: balances[item.PurchaseOrderItem]
     }))
   };
@@ -214,9 +223,9 @@ router.get('/balances', vendorMiddleware, async (req, res) => {
   }
 });
 
-// Submit a manual EDI as an SAP Inbound Delivery (ASN) against a PO.
-// Price/invoice fields entered by the vendor stay local only - this SAP
-// API is a logistics document with no price fields (see inboundDeliveryService).
+// Submit a manual EDI as an SAP Inbound Delivery (ASN) against a PO, then
+// store the invoice (number, date, prices, totals) for the admin portal -
+// the SAP delivery is a logistics document with no price fields.
 router.post('/submit', vendorMiddleware, async (req, res) => {
   try {
     const vendorId = getVendorId(req);
@@ -224,13 +233,26 @@ router.post('/submit', vendorMiddleware, async (req, res) => {
       return res.status(401).json({ success: false, error: 'Not authenticated - No vendor ID' });
     }
 
-    const { vehicleNo, invoiceNo, lineItems } = req.body;
+    const { vehicleNo, invoiceNo, invoiceDate, lineItems } = req.body;
     const poNumber = cleanPoNumber(req.body.poNumber);
+    const invoiceNumber = String(invoiceNo || '').trim();
 
     if (!poNumber || !Array.isArray(lineItems) || lineItems.length === 0) {
       return res.status(400).json({
         success: false,
         error: 'poNumber and at least one line item are required'
+      });
+    }
+    if (!invoiceNumber) {
+      return res.status(400).json({ success: false, error: 'Invoice number is required' });
+    }
+
+    // One invoice number per vendor - checked before anything reaches SAP
+    const duplicate = await findDuplicateInvoice(vendorId, invoiceNumber);
+    if (duplicate) {
+      return res.status(409).json({
+        success: false,
+        error: `Invoice number ${invoiceNumber} has already been submitted (PO ${duplicate.poNumber}, delivery ${duplicate.deliveryDocument}). Use a different invoice number.`
       });
     }
 
@@ -241,6 +263,7 @@ router.post('/submit', vendorMiddleware, async (req, res) => {
 
       // The same line sent twice in one request counts against its balance together.
       const requestedById = new Map<string, number>();
+      const enteredTotalById = new Map<string, number>();
       for (const li of lineItems) {
         const quantity = Number(li.quantity);
         if (!quantity || quantity <= 0) {
@@ -248,6 +271,8 @@ router.post('/submit', vendorMiddleware, async (req, res) => {
         }
         const id = String(li.poItemNumber);
         requestedById.set(id, (requestedById.get(id) || 0) + quantity);
+        const total = Number(li.totalPrice);
+        if (total > 0) enteredTotalById.set(id, (enteredTotalById.get(id) || 0) + total);
       }
 
       const resolvedLineItems = Array.from(requestedById.entries()).map(([id, quantity]) => {
@@ -261,30 +286,63 @@ router.post('/submit', vendorMiddleware, async (req, res) => {
             `(ordered ${line.balance.ordered}, already invoiced ${line.balance.invoiced}) - you entered ${quantity}`
           );
         }
-        return {
+        return { id, line, quantity };
+      });
+
+      const delivery = await createInboundDeliveryFromEDI({
+        supplierCode: vendorId,
+        poNumber,
+        vehicleNo,
+        supplierReference: invoiceNumber,
+        lineItems: resolvedLineItems.map(({ line, quantity }) => ({
           poItemNumber: line.poItemNumber,
           materialCode: line.materialCode,
           uom: line.uom,
           quantity,
           plantCode: line.plantCode
-        };
+        }))
       });
-
-      return createInboundDeliveryFromEDI({
-        supplierCode: vendorId,
-        poNumber,
-        vehicleNo,
-        supplierReference: invoiceNo,
-        lineItems: resolvedLineItems
-      });
+      return { delivery, resolvedLineItems, enteredTotalById };
     });
 
-    console.log(`✅ Created SAP Inbound Delivery ${result.deliveryDocument} for vendor ${vendorId}, PO ${poNumber}`);
+    const { delivery, resolvedLineItems, enteredTotalById } = result;
+    console.log(`✅ Created SAP Inbound Delivery ${delivery.deliveryDocument} for vendor ${vendorId}, PO ${poNumber}`);
+
+    // The delivery now exists in SAP, so the vendor must get their barcode
+    // even if storing the invoice fails - "Import from SAP" on the admin
+    // Invoices page recovers any delivery that has no invoice record.
+    let invoiceId: string | null = null;
+    try {
+      const saved = await saveSubmittedInvoice({
+        invoiceNumber,
+        invoiceDate: typeof invoiceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(invoiceDate) ? invoiceDate : null,
+        supplierCode: vendorId,
+        supplierName: (req as any).vendor?.supplierName || null,
+        poNumber,
+        deliveryDocument: delivery.deliveryDocument,
+        vehicleNo: vehicleNo || null,
+        lines: resolvedLineItems.map(({ id, line, quantity }) => ({
+          lineId: id,
+          poItemNumber: line.poItemNumber,
+          materialCode: line.materialCode || null,
+          materialDesc: line.materialDesc,
+          uom: line.uom || null,
+          plantCode: line.plantCode,
+          quantity,
+          unitPrice: line.unitPrice,
+          lineTotal: enteredTotalById.get(id) ?? Math.round(quantity * line.unitPrice * 100) / 100
+        }))
+      });
+      invoiceId = saved.id;
+    } catch (saveError: any) {
+      console.error(`❌ SAP delivery ${delivery.deliveryDocument} created but invoice record failed to save:`, saveError.message);
+    }
 
     res.json({
       success: true,
       data: {
-        deliveryDocument: result.deliveryDocument
+        deliveryDocument: delivery.deliveryDocument,
+        invoiceId
       }
     });
   } catch (error: any) {
@@ -326,9 +384,20 @@ router.get('/verify/:deliveryDocument', authMiddleware, async (req, res) => {
     // ReferenceSDDocument - the real PO number only lives on each item.
     const poNumber = items[0]?.ReferenceSDDocument || null;
 
+    // The invoice behind this delivery, and whether its GRN is posted yet -
+    // the gate posts the GRN from this page. A DB hiccup mustn't block the
+    // SAP check itself, so this is best-effort.
+    let invoice = null;
+    try {
+      invoice = await getInvoiceGrnByDelivery(header.DeliveryDocument);
+    } catch (dbError: any) {
+      console.error('⚠️ Could not load invoice/GRN status for delivery:', dbError.message);
+    }
+
     res.json({
       success: true,
       data: {
+        invoice,
         deliveryDocument: header.DeliveryDocument,
         supplier: header.Supplier,
         vehicleNo: header.BillOfLading || null,
