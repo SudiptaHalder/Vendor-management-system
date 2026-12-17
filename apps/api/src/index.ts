@@ -237,6 +237,7 @@ import sapVendorDirectRoutes from './routes/sapVendorDirectRoutes'
 import sapPurchaseOrderRoutes from './routes/sapPurchaseOrderRoutes'
 import ediInvoiceRoutes from './routes/ediInvoice.routes'
 import usersRoutes from './routes/users.routes'
+import { getJwtSecret } from './config/jwt'
 import { syncReversalsFromSap } from './services/grnService'
 // Admin Sync Routes
 import vendorSAPPurchaseOrdersRoutes from './routes/vendor/sap-purchase-orders.routes'
@@ -245,6 +246,9 @@ import adminSyncRoutes from './routes/adminSyncRoutes'
 import sapInvitationRoutes from './routes/sapInvitation.routes'
 import cronRoutes from './routes/cron.routes'
 import amendmentsRoutes from './routes/amendments.routes'
+
+// Refuse to start without a proper token secret rather than fail on every login
+getJwtSecret()
 
 const app = express()
 const PORT = process.env.PORT || 3001

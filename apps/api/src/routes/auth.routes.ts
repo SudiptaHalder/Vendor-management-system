@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { prisma } from '@vendor-management/database'
 import bcrypt from 'bcrypt'
 import jwt from 'jsonwebtoken'
+import { getJwtSecret } from '../config/jwt'
 
 const router = Router()
 
@@ -14,7 +15,6 @@ router.post('/login', async (req, res) => {
     console.log('🔐 Login attempt at:', new Date().toISOString())
     console.log('📧 Email:', email)
     console.log('🔑 Password provided:', !!password)
-    console.log('📍 Headers:', req.headers)
     console.log('='.repeat(50))
 
     // First check if it's a regular user (admin)
@@ -28,7 +28,6 @@ router.post('/login', async (req, res) => {
       console.log('User ID:', user.id)
       console.log('User role:', user.role)
       console.log('Password hash exists:', !!user.password)
-      console.log('Password hash:', user.password)
       
       const isValid = await bcrypt.compare(password, user.password || '')
       console.log('Password comparison result:', isValid)
@@ -58,12 +57,11 @@ router.post('/login', async (req, res) => {
           type: 'admin',
           role: user.role 
         },
-        process.env.JWT_SECRET || 'dev-secret-key',
+        getJwtSecret(),
         { expiresIn: '7d' }
       )
 
       console.log('✅ Admin login successful:', user.email)
-      console.log('Token generated:', token.substring(0, 20) + '...')
 
       return res.json({
         success: true,
@@ -132,7 +130,7 @@ router.post('/login', async (req, res) => {
           type: 'vendor',
           role: 'vendor'
         },
-        process.env.JWT_SECRET || 'dev-secret-key',
+        getJwtSecret(),
         { expiresIn: '7d' }
       )
 
@@ -179,7 +177,7 @@ router.get('/me', async (req, res) => {
     }
 
     const token = authHeader.replace('Bearer ', '')
-    const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'dev-secret-key')
+    const decoded: any = jwt.verify(token, getJwtSecret())
     
     if (decoded.type === 'vendor') {
       const vendor = await prisma.vendors.findUnique({

@@ -367,7 +367,7 @@ router.post('/invite', authMiddleware, async (req, res) => {
 
     // Generate temp password and invitation token
     const tempPassword = crypto.randomBytes(4).toString('hex').toUpperCase();
-    console.log(`🔑 Temp password generated: ${tempPassword}`);
+    console.log('🔑 Temp password generated');
     
     const hashedTempPassword = await bcrypt.hash(tempPassword, 10);
     const invitationToken = crypto.randomBytes(32).toString('hex');

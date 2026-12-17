@@ -55,6 +55,7 @@
 import { Request, Response, NextFunction } from 'express'
 import jwt from 'jsonwebtoken'
 import { prisma } from '@vendor-management/database'
+import { getJwtSecret } from '../config/jwt'
 
 export const vendorMiddleware = async (
   req: Request,
@@ -76,7 +77,7 @@ export const vendorMiddleware = async (
     const token = authHeader.replace('Bearer ', '')
     console.log('Token length:', token.length)
     
-    const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'dev-secret-key')
+    const decoded: any = jwt.verify(token, getJwtSecret())
     console.log('✅ Token verified, type:', decoded.type)
     
     if (decoded.type !== 'vendor') {

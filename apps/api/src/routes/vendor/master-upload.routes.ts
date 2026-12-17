@@ -53,7 +53,6 @@ const toBoolean = (value: any): boolean | null => {
 router.post('/', authMiddleware, upload.single('file'), async (req, res) => {
   try {
     console.log('📤 Vendor master upload request received')
-    console.log('Request headers:', req.headers)
     console.log('File:', req.file)
     
     if (!req.file) {

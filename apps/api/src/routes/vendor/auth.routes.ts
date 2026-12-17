@@ -395,6 +395,7 @@ import { prisma } from '@vendor-management/database'
 import bcrypt from 'bcrypt'
 import jwt from 'jsonwebtoken'
 import { vendorMiddleware } from '../../middleware/vendor.middleware'
+import { getJwtSecret } from '../../config/jwt'
 
 const router = Router()
 
@@ -468,7 +469,7 @@ router.post('/login', async (req, res) => {
         username: credentials.username,
         type: 'vendor'
       },
-      process.env.JWT_SECRET || 'dev-secret-key',
+      getJwtSecret(),
       { expiresIn: '7d' }
     )
 
@@ -634,7 +635,7 @@ router.post('/set-password', async (req, res) => {
         username: invitation.vendor.supplierCode,
         type: 'vendor'
       },
-      process.env.JWT_SECRET || 'dev-secret-key',
+      getJwtSecret(),
       { expiresIn: '7d' }
     )
 

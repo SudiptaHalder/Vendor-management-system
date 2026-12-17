@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express'
 import jwt from 'jsonwebtoken'
 import { prisma } from '@vendor-management/database'
+import { getJwtSecret } from '../config/jwt'
 
 // Extend Express Request type
 declare global {
@@ -53,16 +54,13 @@ export const authMiddleware = async (
       return res.status(401).json({ error: 'Authentication required' })
     }
 
-    console.log('Auth header value:', authHeader.substring(0, 30) + '...')
-    
     const token = authHeader.replace('Bearer ', '')
     console.log('Token extracted, length:', token.length)
     
     try {
       console.log('🔑 Verifying JWT token...')
-      const decoded: any = jwt.verify(token, process.env.JWT_SECRET || 'dev-secret-key')
+      const decoded: any = jwt.verify(token, getJwtSecret())
       console.log('✅ Token verified successfully')
-      console.log('📦 Decoded payload:', JSON.stringify(decoded, null, 2))
       
       // This middleware guards admin routes only. Vendor tokens used to be
       // accepted here too, which let any vendor read every PO, every vendor's
