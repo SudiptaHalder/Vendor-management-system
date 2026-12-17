@@ -83,11 +83,26 @@ export async function createInboundDeliveryFromEDI(params: CreateAsnParams): Pro
     throw new Error('SAP did not return a DeliveryDocument number for the created ASN');
   }
 
-  // The create call above only sets ActualDeliveryQuantity. SAP treats
+  const unconfirmedItems = await confirmDeliveryQuantities(deliveryDocument, lineItems, response?.d?.to_DeliveryDocumentItem?.results);
+  return { deliveryDocument, raw: response, unconfirmedItems };
+}
+
+/**
+ * Sets the delivery and put-away quantity on each item of a delivery to the
+ * quantity the vendor entered. Returns the PO items that couldn't be
+ * confirmed. Never throws - the delivery already exists at this point.
+ */
+export async function confirmDeliveryQuantities(
+  deliveryDocument: string,
+  lineItems: CreateAsnLineItem[],
+  createdItemsFromCreate?: any[]
+): Promise<string[]> {
+  const sapAuth = SAPAuth.getInstance();
+
+  // Creating the delivery only sets ActualDeliveryQuantity. SAP treats
   // "Delivery Quantity" and "Put Away Quantity" as separate mandatory fields
   // that stay unset until explicitly confirmed - this action sets both to
   // the same value the vendor entered, in the item's sales unit (uom).
-  const createdItems = response?.d?.to_DeliveryDocumentItem?.results || [];
   // Several requested lines can share a PO item (e.g. two schedule lines of
   // the same scheduling agreement item). Matching on the item number alone
   // used to hit the first created line every time - confirming it twice and
@@ -95,6 +110,22 @@ export async function createInboundDeliveryFromEDI(params: CreateAsnParams): Pro
   const claimed = new Set<any>();
   const samePoItem = (a: string, b: string) => parseInt(a, 10) === parseInt(b, 10);
   const unconfirmedItems: string[] = [];
+
+  let createdItems: any[] = createdItemsFromCreate || [];
+  if (createdItems.length === 0) {
+    // SAP's create reply doesn't always carry the items (seen on delivery
+    // 180000018, Dec 2026) - without them nothing was confirmed. Read them.
+    try {
+      const itemsResponse = await sapAuth.getClient().get(
+        `${INBOUND_DELIVERY_BASE}/A_InbDeliveryHeader('${deliveryDocument}')/to_DeliveryDocumentItem`,
+        { params: { $format: 'json' } }
+      );
+      createdItems = itemsResponse.data.d?.results || [];
+    } catch (error: any) {
+      console.error(`❌ Could not read the items of delivery ${deliveryDocument} to confirm quantities:`, error.message);
+      return lineItems.map((item) => item.poItemNumber);
+    }
+  }
 
   const confirmItem = async (createdItem: any, requested: CreateAsnLineItem, freshEtag: boolean) => {
     // This action requires an If-Match header with the item's current ETag
@@ -153,7 +184,7 @@ export async function createInboundDeliveryFromEDI(params: CreateAsnParams): Pro
     }
   }
 
-  return { deliveryDocument, raw: response, unconfirmedItems };
+  return unconfirmedItems;
 }
 
 export interface DeliveryRecord {

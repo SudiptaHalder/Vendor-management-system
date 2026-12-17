@@ -89,10 +89,14 @@ export class SAPAuth {
   // like PutawayOneItemWithSalesQuantity), which don't support a bare GET
   // with $top the way entity sets do.
   async postWithCsrf<T = any>(url: string, data: any, options: any = {}, csrfUrl: string = url): Promise<T> {
+    // If-Match belongs to the write only - sent on this token fetch (a GET on
+    // a whole entity set) SAP compares it against the set and answers 412,
+    // which made every delivery quantity confirmation fail.
+    const { 'If-Match': _ifMatch, ...fetchHeaders } = options.headers || {};
     const csrfResponse = await this.axiosInstance.get(csrfUrl, {
       params: { $top: 1 },
       headers: {
-        ...(options.headers || {}),
+        ...fetchHeaders,
         'X-CSRF-Token': 'Fetch'
       }
     });
