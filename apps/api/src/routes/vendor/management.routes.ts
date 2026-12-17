@@ -23,7 +23,7 @@
 //       orderBy: { createdAt: 'desc' }
 //     })
 
-//     const formatted = vendors.map(v => ({
+//     const formatted = vendors.map((v: any) => ({
 //       id: v.id,
 //       supplierCode: v.supplierCode,
 //       supplierName: v.supplierName,
@@ -208,7 +208,7 @@ router.get('/vendors-with-status', authMiddleware, async (req, res) => {
 
     const vendors = response.data.d?.results || [];
     
-    const formatted = vendors.map(v => ({
+    const formatted = vendors.map((v: any) => ({
       id: v.BusinessPartner,
       supplierCode: v.BusinessPartner,
       supplierName: v.BusinessPartnerName || v.OrganizationBPName1 || 'Unknown',

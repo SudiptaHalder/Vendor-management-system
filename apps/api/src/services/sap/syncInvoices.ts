@@ -56,7 +56,7 @@ export async function syncInvoices(): Promise<{ synced: number; updated: number;
   console.log('🔄 Syncing Supplier Invoices from SAP...');
 
   try {
-    const response = await sapClient.get('/sap/opu/odata/sap/API_SUPPLIERINVOICE_PROCESS_SRV/A_SupplierInvoice', {
+    const response: any = await sapClient.get('/sap/opu/odata/sap/API_SUPPLIERINVOICE_PROCESS_SRV/A_SupplierInvoice', {
       params: {
         $format: 'json',
         $top: 100,

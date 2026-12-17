@@ -30,21 +30,6 @@ export interface EdiInvoiceInput {
 
 export const normalizeInvoiceNumber = (value: string) => value.trim().toUpperCase();
 
-// The Supabase pool times out now and then - retry a write a few times
-// before giving up, since the SAP side of the submit has already happened.
-async function withDbRetry<T>(work: () => Promise<T>, attempts = 3): Promise<T> {
-  for (let attempt = 1; ; attempt++) {
-    try {
-      return await work();
-    } catch (error: any) {
-      // A unique-constraint error won't go away by retrying
-      if (attempt >= attempts || error?.code === 'P2002') throw error;
-      console.warn(`⚠️ Database write failed (attempt ${attempt}/${attempts}), retrying:`, error.message);
-      await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
-    }
-  }
-}
-
 /** An invoice number can only be used once per vendor (case-insensitive). */
 export async function findDuplicateInvoice(supplierCode: string, invoiceNumber: string) {
   return prisma.edi_invoices.findFirst({
@@ -59,7 +44,7 @@ export async function findDuplicateInvoice(supplierCode: string, invoiceNumber: 
 export async function saveSubmittedInvoice(input: EdiInvoiceInput & { status?: string }) {
   const totalAmount = input.lines.reduce((sum, l) => sum + (l.lineTotal ?? 0), 0);
 
-  return withDbRetry(() => prisma.edi_invoices.create({
+  return prisma.edi_invoices.create({
     data: {
       ...(input.status ? { status: input.status } : {}),
       invoiceNumber: normalizeInvoiceNumber(input.invoiceNumber),
@@ -87,7 +72,7 @@ export async function saveSubmittedInvoice(input: EdiInvoiceInput & { status?: s
         }))
       }
     }
-  }));
+  });
 }
 
 /**

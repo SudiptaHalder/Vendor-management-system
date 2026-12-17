@@ -9,8 +9,13 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "resolveJsonModule": true
+    "resolveJsonModule": true,
+    "baseUrl": ".",
+    "paths": {
+      "express": ["./node_modules/@types/express"],
+      "express-serve-static-core": ["./node_modules/@types/express-serve-static-core"]
+    }
   },
-  "include": ["src/**/*"],
+  "files": ["src/index.ts"],
   "exclude": ["node_modules", "dist"]
 }

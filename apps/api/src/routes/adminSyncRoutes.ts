@@ -76,7 +76,7 @@ router.get('/status', authMiddleware, async (req, res) => {
       lastSyncTime = lastSync.completedAt;
       lastSyncStatus = lastSync.status || 'unknown';
       // If invoice was skipped but POs and Material Docs succeeded, mark as success
-      if (lastSync.syncData?.invoiceStatus === 'skipped' && lastSync.status === 'success') {
+      if ((lastSync.syncData as any)?.invoiceStatus === 'skipped' && lastSync.status === 'success') {
         status = 'success (invoices skipped)';
       } else {
         status = lastSyncStatus;

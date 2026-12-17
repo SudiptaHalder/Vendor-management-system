@@ -1,5 +1,6 @@
 // apps/api/src/services/sap/SAPAuth.ts
 import axios, { AxiosInstance, AxiosError } from 'axios';
+import { scrubAxiosError } from './shared/scrubAxiosError';
 
 export class SAPAuth {
   private static instance: SAPAuth;
@@ -52,7 +53,7 @@ export class SAPAuth {
       },
       (error) => {
         console.error('❌ SAP Request Error:', error.message);
-        return Promise.reject(error);
+        return Promise.reject(scrubAxiosError(error));
       }
     );
 
@@ -97,8 +98,8 @@ export class SAPAuth {
         } else {
           console.error('❌ SAP Error:', error.message);
         }
-        
-        return Promise.reject(error);
+
+        return Promise.reject(scrubAxiosError(error));
       }
     );
   }

@@ -10,7 +10,7 @@ router.get('/vendor-metrics', authMiddleware, async (req, res) => {
   try {
     const metrics = await vendorService.getVendorMetrics();
     res.json(metrics);
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ error: error.message });
   }
 });
@@ -38,7 +38,7 @@ router.get('/vendors', authMiddleware, async (req, res) => {
     }
     
     res.json({ success: true, data: vendors, count: vendors.length });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -54,7 +54,7 @@ router.get('/vendors/:id', authMiddleware, async (req, res) => {
     }
     
     res.json({ success: true, data: vendor });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -70,7 +70,7 @@ router.get('/vendors/code/:supplierCode', authMiddleware, async (req, res) => {
     }
     
     res.json({ success: true, data: vendor });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -80,7 +80,7 @@ router.post('/sync-vendors', authMiddleware, async (req, res) => {
   try {
     const result = await vendorService.syncVendorsFromSAP();
     res.json({ success: true, ...result });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -91,7 +91,7 @@ router.post('/sync-vendors/:supplierCode', authMiddleware, async (req, res) => {
     const { supplierCode } = req.params;
     const result = await vendorService.syncSingleVendor(supplierCode);
     res.json({ success: true, ...result });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -110,7 +110,7 @@ router.get('/vendors/search/:term', authMiddleware, async (req, res) => {
     });
     
     res.json({ success: true, data: vendors, count: vendors.length });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -123,7 +123,7 @@ router.get('/vendors/search/:term', authMiddleware, async (req, res) => {
     const { term } = req.params;
     const vendors = await vendorService.searchVendors(term);
     res.json({ success: true, data: vendors, count: vendors.length });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });

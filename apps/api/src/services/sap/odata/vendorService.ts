@@ -85,7 +85,7 @@ export class VendorService {
       }
 
       return { success: true, vendor: vendorData };
-    } catch (error) {
+    } catch (error: any) {
       console.error(`Failed to sync vendor ${supplierCode}:`, error.message);
       throw error;
     }
@@ -109,7 +109,7 @@ export class VendorService {
           await this.syncSingleVendor(vendor.supplierCode);
           synced++;
           console.log(`✅ Synced ${synced}/${existingVendors.length}: ${vendor.supplierCode}`);
-        } catch (error) {
+        } catch (error: any) {
           failed++;
           console.error(`❌ Failed to sync ${vendor.supplierCode}`);
         }
@@ -117,7 +117,7 @@ export class VendorService {
 
       console.log(`✅ Vendor sync complete: ${synced} synced, ${failed} failed`);
       return { synced, failed, total: existingVendors.length };
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error syncing vendors from SAP:', error);
       throw error;
     }
@@ -130,6 +130,15 @@ export class VendorService {
     });
   }
 
+  // Used by GET /api/erp/vendors/code/:supplierCode, which called this
+  // method before it existed and crashed
+  async getVendorByCode(supplierCode: string): Promise<any> {
+    return await prisma.vendors.findUnique({
+      where: { supplierCode },
+      include: { purchaseOrders: true }
+    });
+  }
+
   async getVendorMetrics(): Promise<any> {
     const totalVendors = await prisma.vendors.count();
     const activeVendors = await prisma.vendors.count({ where: { status: 'active' } });
@@ -138,7 +147,7 @@ export class VendorService {
     
     let vendorsWithGSTN = 0;
     try {
-      const result = await prisma.$queryRaw`SELECT COUNT(*) FROM vendors WHERE "gstn" IS NOT NULL AND "gstn" != ''`;
+      const result: any = await prisma.$queryRaw`SELECT COUNT(*) FROM vendors WHERE "gstn" IS NOT NULL AND "gstn" != ''`;
       vendorsWithGSTN = Number(result[0]?.count) || 0;
     } catch (e) {
       vendorsWithGSTN = 0;

@@ -365,7 +365,6 @@ router.post('/process/:fileId', authMiddleware, async (req, res) => {
                 invoiceQuantity: invoiceQuantity || orderQty,
                 unitPrice: rate,
                 totalPrice: finalTotalPrice,
-                taxCode,
                 sgstPercent,
                 cgstPercent,
                 igstPercent,

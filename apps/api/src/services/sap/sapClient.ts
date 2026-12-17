@@ -20,7 +20,7 @@ class SAPClient {
     let nextLink: string | null = url;
     
     while (nextLink) {
-      const response = await this.client.get(nextLink, options);
+      const response: any = await this.client.get(nextLink, options);
       const results = response.data.d?.results || [];
       allResults.push(...results);
       

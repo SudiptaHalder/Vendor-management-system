@@ -47,7 +47,7 @@ router.get('/', authMiddleware, async (req, res, next) => {
       success: true,
       data: purchaseOrders
     })
-  } catch (error) {
+  } catch (error: any) {
     console.error('❌ Error fetching purchase orders:', error)
     res.status(500).json({
       success: false,
@@ -70,7 +70,6 @@ router.get('/:id', authMiddleware, async (req, res, next) => {
             supplierCode: true,
             supplierName: true,
             email: true,
-            phone: true,
             status: true
           }
         },
@@ -101,7 +100,7 @@ router.get('/:id', authMiddleware, async (req, res, next) => {
       success: true,
       data: purchaseOrder
     })
-  } catch (error) {
+  } catch (error: any) {
     console.error('❌ Error fetching purchase order:', error)
     res.status(500).json({
       success: false,

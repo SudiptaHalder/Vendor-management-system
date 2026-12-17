@@ -33,7 +33,7 @@ export async function syncPurchaseOrders(): Promise<{ synced: number; updated: n
   console.log('🔄 Syncing Purchase Orders from SAP...');
 
   try {
-    const response = await sapClient.get('/sap/opu/odata/sap/API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder', {
+    const response: any = await sapClient.get('/sap/opu/odata/sap/API_PURCHASEORDER_PROCESS_SRV/A_PurchaseOrder', {
       params: {
         $format: 'json',
         $top: 100,

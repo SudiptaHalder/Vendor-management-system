@@ -37,7 +37,7 @@ router.get('/:id', async (req, res) => {
       include: {
         credentials: true,
         uploadRecords: {
-          orderBy: { createdAt: 'desc' },
+          orderBy: { uploadedAt: 'desc' },
           take: 10
         },
         purchaseOrders: {

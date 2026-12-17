@@ -40,7 +40,7 @@
 //       throw new Error(`Failed to fetch vendor details: ${detailResponse.status}`);
 //     }
 
-//     const detailData = await detailResponse.json();
+//     const detailData: any = await detailResponse.json();
     
 //     if (!detailData.success || !detailData.data) {
 //       throw new Error('Vendor not found');
@@ -180,7 +180,7 @@
 //           continue;
 //         }
 
-//         const detailData = await detailResponse.json();
+//         const detailData: any = await detailResponse.json();
         
 //         if (!detailData.success || !detailData.data) {
 //           failCount++;
@@ -324,7 +324,7 @@ router.post('/invite', authMiddleware, async (req, res) => {
       throw new Error(`Failed to fetch vendor details: ${detailResponse.status}`);
     }
 
-    const detailData = await detailResponse.json();
+    const detailData: any = await detailResponse.json();
     
     if (!detailData.success || !detailData.data) {
       throw new Error('Vendor not found');
@@ -488,7 +488,7 @@ router.post('/bulk-invite', authMiddleware, async (req, res) => {
           continue;
         }
 
-        const detailData = await detailResponse.json();
+        const detailData: any = await detailResponse.json();
         
         if (!detailData.success || !detailData.data) {
           failCount++;

@@ -56,7 +56,7 @@ router.get('/debug', async (req, res) => {
       success: true,
       data: debugInfo
     });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({
       success: false,
       error: error.message
@@ -76,7 +76,7 @@ router.get('/test', async (req, res) => {
       details: testResult.details,
       sapEnabled: process.env.SAP_ENABLED === 'true'
     });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({
       success: false,
       error: error.message
@@ -91,7 +91,7 @@ router.get('/sync/status', authMiddleware, async (req, res) => {
   try {
     const status = await syncService.getSyncStatus();
     res.json({ success: true, data: status });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -102,7 +102,7 @@ router.post('/sync/trigger', authMiddleware, async (req, res) => {
     const { vendorCode } = req.body;
     const result = await syncService.syncMaterialDocuments(vendorCode);
     res.json({ success: true, data: result });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -113,13 +113,13 @@ router.get('/logs', authMiddleware, async (req, res) => {
     const { limit = 50, offset = 0 } = req.query;
     
     const logs = await prisma.sap_sync_logs.findMany({
-      take: parseInt(limit),
-      skip: parseInt(offset),
+      take: parseInt(String(limit)),
+      skip: parseInt(String(offset)),
       orderBy: { startedAt: 'desc' }
     });
     
     res.json({ success: true, data: logs });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -134,12 +134,12 @@ router.get('/material-documents', authMiddleware, async (req, res) => {
     
     const documents = await prisma.sap_material_documents.findMany({
       where,
-      take: parseInt(limit),
+      take: parseInt(String(limit)),
       orderBy: { documentDate: 'desc' }
     });
     
     res.json({ success: true, data: documents });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -155,7 +155,7 @@ router.get('/live/dashboard', authMiddleware, async (req, res) => {
     const liveDataService = new SAPLiveDataService();
     const data = await liveDataService.getLiveDashboardData();
     res.json(data);
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ 
       success: false, 
       error: error.message,
@@ -171,7 +171,7 @@ router.get('/live/material-documents/count', authMiddleware, async (req, res) =>
     const liveDataService = new SAPLiveDataService();
     const count = await liveDataService.getLiveMaterialDocumentsCount();
     res.json({ success: true, data: { count, source: 'SAP Live' } });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -183,7 +183,7 @@ router.get('/live/vendors/count', authMiddleware, async (req, res) => {
     const liveDataService = new SAPLiveDataService();
     const count = await liveDataService.getLiveVendorsCount();
     res.json({ success: true, data: { count, source: 'SAP Live' } });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });
@@ -195,7 +195,7 @@ router.get('/live/purchase-orders/count', authMiddleware, async (req, res) => {
     const liveDataService = new SAPLiveDataService();
     const count = await liveDataService.getLivePurchaseOrdersCount();
     res.json({ success: true, data: { count, source: 'SAP Live' } });
-  } catch (error) {
+  } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
   }
 });

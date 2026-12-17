@@ -2,6 +2,7 @@
 
 
 import axios, { AxiosInstance } from 'axios';
+import { scrubAxiosError } from './scrubAxiosError';
 
 export class SAPAuth {
   private static instance: SAPAuth;
@@ -68,7 +69,7 @@ export class SAPAuth {
       },
       (error) => {
         console.error(`❌ SAP Error: ${error.response?.status} - ${error.response?.statusText}`);
-        return Promise.reject(error);
+        return Promise.reject(scrubAxiosError(error));
       }
     );
   }

@@ -115,7 +115,7 @@ export class SAPSyncService {
             : null;
 
           if (purchaseOrder) {
-            mappedDoc.purchaseOrderId = purchaseOrder.id;
+            (mappedDoc as any).purchaseOrderId = purchaseOrder.id;
           }
 
           // Upsert material document
@@ -133,7 +133,7 @@ export class SAPSyncService {
 
           recordsSynced++;
           console.log(`✅ Synced document: ${doc.MaterialDocument} - Vendor: ${doc.VendorCode}`);
-        } catch (error) {
+        } catch (error: any) {
           recordsFailed++;
           errors.push({
             id: doc.MaterialDocument,
@@ -166,7 +166,7 @@ export class SAPSyncService {
         syncId,
         logId: log.id
       };
-    } catch (error) {
+    } catch (error: any) {
       console.error('❌ SAP sync error:', error);
       return {
         success: false,
@@ -200,12 +200,12 @@ export class SAPSyncService {
       return {
         status: pendingFailed > 0 ? 'pending' : 'completed',
         lastSyncAt: lastSync?.completedAt || undefined,
-        nextSyncAt: new Date(Date.now() + (parseInt(process.env.SAP_SYNC_INTERVAL) || 300000)),
+        nextSyncAt: new Date(Date.now() + (parseInt(process.env.SAP_SYNC_INTERVAL || '') || 300000)),
         recordsProcessed: syncedPOs,
         failedRecords: failedPOs,
         pendingRetries: pendingFailed
       };
-    } catch (error) {
+    } catch (error: any) {
       console.error('Error getting sync status:', error);
       return {
         status: 'failed',
@@ -226,7 +226,7 @@ export class SAPSyncService {
     this.sapAuth.testConnection().then((result) => {
       if (result.success) {
         console.log('✅ SAP connection verified, starting background sync');
-        const interval = parseInt(process.env.SAP_SYNC_INTERVAL) || 300000;
+        const interval = parseInt(process.env.SAP_SYNC_INTERVAL || '') || 300000;
         console.log(`🔄 Starting SAP background sync every ${interval / 1000} seconds`);
         
         setInterval(async () => {
@@ -236,7 +236,7 @@ export class SAPSyncService {
             try {
               await this.syncMaterialDocuments();
               console.log('✅ SAP background sync completed');
-            } catch (error) {
+            } catch (error: any) {
               console.error('❌ SAP background sync failed:', error);
             } finally {
               this.isSyncing = false;

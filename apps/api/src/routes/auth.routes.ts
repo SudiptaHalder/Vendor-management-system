@@ -157,7 +157,7 @@ router.post('/login', async (req, res) => {
       error: 'Invalid credentials' 
     })
 
-  } catch (error) {
+  } catch (error: any) {
     console.error('💥 Login error:', error)
     console.error('Error stack:', error.stack)
     res.status(500).json({ 
@@ -223,7 +223,7 @@ router.get('/me', async (req, res) => {
         }
       }
     })
-  } catch (error) {
+  } catch (error: any) {
     console.error('Auth error:', error)
     res.status(401).json({ error: 'Invalid token' })
   }
