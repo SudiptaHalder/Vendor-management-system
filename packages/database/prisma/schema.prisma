@@ -467,18 +467,24 @@ model edi_invoices {
   // "vms" = submitted through the portal; "sap_import" = pre-existing SAP
   // delivery imported without invoice date/prices
   source                String              @default("vms")
-  // Goods receipt posted to SAP from the admin portal (zhttp_material_grn).
-  // grnStatus: null = not posted yet, "posted", or "failed" (see grnMessage)
-  grnStatus             String?
-  grnMaterialDocument   String?
-  grnMaterialDocYear    String?
-  grnPostedAt           DateTime?           @db.Timestamp(6)
-  grnPostedBy           String?
-  grnMessage            String?
+  // Gate entry (movement 103, goods into GR blocked stock) posted to SAP from
+  // Verify Delivery through zhttp_material_grn. The columns are still named
+  // grn* in the database from before the 103/105 split.
+  // gateEntryStatus: null = not posted yet, "posted", "failed" (see
+  // gateEntryMessage) or "reversed" (cancelled in SAP with 104)
+  gateEntryStatus       String?             @map("grnStatus")
+  gateEntryDocument     String?             @map("grnMaterialDocument")
+  gateEntryDocYear      String?             @map("grnMaterialDocYear")
+  gateEntryPostedAt     DateTime?           @map("grnPostedAt") @db.Timestamp(6)
+  gateEntryPostedBy     String?             @map("grnPostedBy")
+  gateEntryMessage      String?             @map("grnMessage")
+  gateEntryReversalDoc  String?
+  gateEntryReversedAt   DateTime?           @db.Timestamp(6)
   submittedAt           DateTime            @default(now()) @db.Timestamp(6)
   createdAt             DateTime            @default(now()) @db.Timestamp(6)
   updatedAt             DateTime            @default(now()) @updatedAt @db.Timestamp(6)
   lines                 edi_invoice_lines[]
+  grns                  edi_invoice_grns[]
 
   @@index([supplierCode, invoiceNumber], map: "idx_edi_invoices_supplier_invoice")
   @@index([poNumber], map: "idx_edi_invoices_ponumber")
@@ -502,4 +508,37 @@ model edi_invoice_lines {
 
   @@index([invoiceId], map: "idx_edi_invoice_lines_invoiceid")
   @@map("edi_invoice_lines")
+}
+
+// GRN (movement 105, GR blocked stock -> unrestricted) posted by stores
+// against an invoice's gate entry. An invoice can have several GRNs until
+// its gate entry quantity is used up; failed attempts are kept for history.
+model edi_invoice_grns {
+  id               String                  @id @default(dbgenerated("(gen_random_uuid())::text"))
+  invoiceId        String
+  // "posted", "failed" (see message) or "reversed" (cancelled in SAP with 106)
+  status           String
+  materialDocument String?
+  materialDocYear  String?
+  message          String?
+  postedBy         String
+  postedAt         DateTime                @default(now()) @db.Timestamp(6)
+  reversalDocument String?
+  reversedAt       DateTime?               @db.Timestamp(6)
+  invoice          edi_invoices            @relation(fields: [invoiceId], references: [id], onDelete: Cascade, map: "fk_edi_invoice_grns_invoice")
+  lines            edi_invoice_grn_lines[]
+
+  @@index([invoiceId], map: "idx_edi_invoice_grns_invoiceid")
+  @@map("edi_invoice_grns")
+}
+
+model edi_invoice_grn_lines {
+  id           String           @id @default(dbgenerated("(gen_random_uuid())::text"))
+  grnId        String
+  poItemNumber String
+  quantity     Decimal          @db.Decimal(19, 3)
+  grn          edi_invoice_grns @relation(fields: [grnId], references: [id], onDelete: Cascade, map: "fk_edi_invoice_grn_lines_grn")
+
+  @@index([grnId], map: "idx_edi_invoice_grn_lines_grnid")
+  @@map("edi_invoice_grn_lines")
 }

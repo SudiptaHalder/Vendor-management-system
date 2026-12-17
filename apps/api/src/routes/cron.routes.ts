@@ -1,5 +1,6 @@
 import { Router } from 'express'
 import { syncAll } from '../services/sap/syncAll'
+import { syncReversalsFromSap } from '../services/grnService'
 
 const router = Router()
 
@@ -19,7 +20,8 @@ router.get('/sap-sync', async (req, res) => {
   try {
     console.log('⏰ Cron-triggered SAP sync starting...')
     const result = await syncAll()
-    res.json({ success: true, data: result })
+    const reversals = await syncReversalsFromSap().catch((error: any) => ({ error: error.message }))
+    res.json({ success: true, data: { ...result, reversals } })
   } catch (error: any) {
     console.error('Cron SAP sync failed:', error)
     res.status(500).json({ success: false, error: error.message })

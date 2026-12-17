@@ -42,7 +42,8 @@ import {
   Lock,
   TrendingUp, // Added for SAP Data Explorer
   ScanLine,
-  History
+  History,
+  PackageCheck
 } from 'lucide-react'
 
 interface SubMenuItem {
@@ -62,6 +63,12 @@ interface MenuItem {
   disabled?: boolean
 }
 
+// Menu entries only some staff roles can use (the API enforces the same)
+const ROLE_ONLY: Record<string, string[]> = {
+  '/grn': ['super_admin', 'admin', 'store'],
+  '/settings/team': ['super_admin', 'admin']
+}
+
 export default function Sidebar({ isOpen, setIsOpen }: { isOpen: boolean; setIsOpen: (open: boolean) => void }) {
   const pathname = usePathname()
   const [expandedMenus, setExpandedMenus] = useState<string[]>([])
@@ -70,6 +77,7 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen: boolean; setIsO
   const [pendingInvoicesCount, setPendingInvoicesCount] = useState(8)
   const [pendingPaymentsCount, setPendingPaymentsCount] = useState(0)
   const [mounted, setMounted] = useState(false)
+  const [role, setRole] = useState<string | null>(null)
   
   let unreadCount = 0
   try {
@@ -79,6 +87,9 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen: boolean; setIsO
 
   useEffect(() => {
     setMounted(true)
+    try {
+      setRole(JSON.parse(localStorage.getItem('user') || '{}').role || null)
+    } catch (e) {}
   }, [])
 
   useEffect(() => {
@@ -112,7 +123,7 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen: boolean; setIsO
   const getCurrentSectionFromPath = (path: string): string | null => {
     if (path.startsWith('/vendors')) return 'Vendors'
     if (path.startsWith('/procurement')) return 'Procurement'
-    if (path.startsWith('/sap')) return 'SAP Integration'
+    if (path.startsWith('/sap') || path.startsWith('/verify-delivery') || path.startsWith('/grn')) return 'SAP Integration'
     if (path.startsWith('/projects') || path.startsWith('/work-orders') || path.startsWith('/schedules') || path.startsWith('/resources')) return 'Projects'
     if (path.startsWith('/invoices') || path.startsWith('/payments') || path.startsWith('/expenses') || path.startsWith('/budget')) return 'Finance'
     if (path.startsWith('/documents')) return 'Documents'
@@ -158,6 +169,7 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen: boolean; setIsO
         { name: 'SAP Live Dashboard', href: '/sap-live-dashboard', icon: BarChart3 },
         { name: 'Enterprise Dashboard', href: '/enterprise-dashboard', icon: Building2 },
         { name: 'Verify Delivery', href: '/verify-delivery', icon: ScanLine },
+        { name: 'Post GRN', href: '/grn', icon: PackageCheck },
         { name: 'Sync Status', href: '/sap-sync-status', icon: CheckCircle, disabled: true },
       ]
     },
@@ -205,7 +217,7 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen: boolean; setIsO
       icon: Settings,
       submenu: [
         { name: 'Company Profile', href: '/settings/company', icon: Building2, disabled: true },
-        { name: 'Team Members', href: '/settings/team', icon: Users, disabled: true },
+        { name: 'Team Members', href: '/settings/team', icon: Users },
         { name: 'Roles & Permissions', href: '/settings/roles', icon: Shield, disabled: true },
         { name: 'Billing', href: '/settings/billing', icon: CreditCard, disabled: true },
         { name: 'Integrations', href: '/settings/integrations', icon: Database, disabled: true }
@@ -272,7 +284,11 @@ export default function Sidebar({ isOpen, setIsOpen }: { isOpen: boolean; setIsO
 
         <nav className="flex-1 overflow-y-auto px-3 py-4">
           <div className="space-y-1">
-            {menuItems.map((item) => (
+            {menuItems
+              .map((item) => item.submenu
+                ? { ...item, submenu: item.submenu.filter((sub) => !ROLE_ONLY[sub.href] || (role !== null && ROLE_ONLY[sub.href].includes(role))) }
+                : item)
+              .map((item) => (
               <div key={item.name}>
                 {item.submenu ? (
                   <div>

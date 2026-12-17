@@ -12,19 +12,21 @@ interface DeliveryLineItem {
   uom: string
 }
 
-interface InvoiceGrn {
+interface InvoiceGateEntry {
   id: string
   invoiceNumber: string
-  grnStatus: 'posted' | 'failed' | null
-  grnMaterialDocument: string | null
-  grnMaterialDocYear: string | null
-  grnPostedAt: string | null
-  grnPostedBy: string | null
-  grnMessage: string | null
+  gateEntryStatus: 'posted' | 'failed' | 'reversed' | null
+  gateEntryDocument: string | null
+  gateEntryDocYear: string | null
+  gateEntryPostedAt: string | null
+  gateEntryPostedBy: string | null
+  gateEntryMessage: string | null
+  gateEntryReversalDoc: string | null
+  grns?: Array<{ materialDocument: string | null; materialDocYear: string | null; status: 'posted' | 'reversed' }>
 }
 
 interface DeliveryData {
-  invoice: InvoiceGrn | null
+  invoice: InvoiceGateEntry | null
   deliveryDocument: string
   supplier: string
   vehicleNo: string | null
@@ -49,27 +51,28 @@ export default function VerifyDeliveryPage() {
   const [result, setResult] = useState<DeliveryData | null>(null)
   const [error, setError] = useState('')
   const inputRef = useRef<HTMLInputElement | null>(null)
-  const [postingGrn, setPostingGrn] = useState(false)
-  const [grnError, setGrnError] = useState('')
+  const [postingGateEntry, setPostingGateEntry] = useState(false)
+  const [gateEntryError, setGateEntryError] = useState('')
 
   useEffect(() => {
     inputRef.current?.focus()
   }, [])
 
-  // Goods receipt in SAP for the invoice behind this delivery
-  const handlePostGrn = async () => {
+  // Gate entry (movement 103) in SAP for the invoice behind this delivery -
+  // goods go into blocked stock until stores post the GRN
+  const handlePostGateEntry = async () => {
     const invoice = result?.invoice
     if (!invoice) return
     const ok = window.confirm(
-      `Post GRN in SAP for invoice ${invoice.invoiceNumber} (delivery ${result!.deliveryDocument})?\n\nThis records the goods as received in SAP and can't be undone from VMS.`
+      `Post Gate Entry in SAP for invoice ${invoice.invoiceNumber} (delivery ${result!.deliveryDocument})?\n\nThe goods will be recorded in SAP as received at the gate (blocked stock). A mistake can only be reversed in SAP.`
     )
     if (!ok) return
 
-    setPostingGrn(true)
-    setGrnError('')
+    setPostingGateEntry(true)
+    setGateEntryError('')
     try {
       const token = localStorage.getItem('token')
-      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/edi-invoices/${invoice.id}/post-grn`, {
+      const response = await fetch(`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:3001'}/api/edi-invoices/${invoice.id}/post-gate-entry`, {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${token}` }
       })
@@ -78,13 +81,13 @@ export default function VerifyDeliveryPage() {
         setResult((prev) => (prev && prev.invoice ? { ...prev, invoice: { ...prev.invoice, ...data.data } } : prev))
       }
       if (!data.success) {
-        setGrnError(data.error || 'GRN posting failed')
+        setGateEntryError(data.error || 'Gate entry posting failed')
       }
     } catch (err) {
-      console.error('Error posting GRN:', err)
-      setGrnError('Error connecting to server')
+      console.error('Error posting gate entry:', err)
+      setGateEntryError('Error connecting to server')
     } finally {
-      setPostingGrn(false)
+      setPostingGateEntry(false)
     }
   }
 
@@ -95,7 +98,7 @@ export default function VerifyDeliveryPage() {
     setLoading(true)
     setError('')
     setResult(null)
-    setGrnError('')
+    setGateEntryError('')
 
     try {
       const token = localStorage.getItem('token')
@@ -231,46 +234,67 @@ export default function VerifyDeliveryPage() {
               </tbody>
             </table>
 
-            {/* Goods receipt (GRN) in SAP */}
+            {/* Gate entry (103) in SAP - stores post the GRN (105) later */}
             <div className="mt-4 bg-white dark:bg-gray-900 rounded-lg p-4">
-              <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-2">Goods Receipt (GRN)</p>
+              <p className="text-sm font-semibold text-gray-900 dark:text-gray-100 mb-2">Gate Entry</p>
               {!result.invoice ? (
                 <p className="text-sm text-amber-700 dark:text-amber-400">
-                  No VMS invoice is linked to this delivery, so the GRN can't be posted from here. Use "Import from SAP" on the Invoices page, then scan again.
+                  No VMS invoice is linked to this delivery, so the gate entry can't be posted from here. Use "Import from SAP" on the Invoices page, then scan again.
                 </p>
-              ) : result.invoice.grnStatus === 'posted' ? (
+              ) : result.invoice.gateEntryStatus === 'posted' ? (
                 <div className="flex items-start">
                   <CheckCircle className="h-5 w-5 text-green-600 dark:text-green-400 mr-2 mt-0.5 flex-shrink-0" />
                   <div className="text-sm">
                     <p className="font-medium text-green-800 dark:text-green-300">
-                      GRN posted{result.invoice.grnMaterialDocument ? `: ${result.invoice.grnMaterialDocument}` : ''}
-                      {result.invoice.grnMaterialDocYear ? ` / ${result.invoice.grnMaterialDocYear}` : ''}
+                      Gate entry posted{result.invoice.gateEntryDocument ? `: ${result.invoice.gateEntryDocument}` : ''}
+                      {result.invoice.gateEntryDocYear ? ` / ${result.invoice.gateEntryDocYear}` : ''}
                     </p>
                     <p className="text-gray-600 dark:text-gray-400">
-                      {result.invoice.grnPostedAt ? new Date(result.invoice.grnPostedAt).toLocaleString('en-IN') : ''}
-                      {result.invoice.grnPostedBy ? ` by ${result.invoice.grnPostedBy}` : ''}
+                      {result.invoice.gateEntryPostedAt ? new Date(result.invoice.gateEntryPostedAt).toLocaleString('en-IN') : ''}
+                      {result.invoice.gateEntryPostedBy ? ` by ${result.invoice.gateEntryPostedBy}` : ''}
                     </p>
-                    {result.invoice.grnMessage && <p className="text-gray-600 dark:text-gray-400">{result.invoice.grnMessage}</p>}
+                    {result.invoice.gateEntryMessage && <p className="text-gray-600 dark:text-gray-400">{result.invoice.gateEntryMessage}</p>}
+                    <p className="text-gray-600 dark:text-gray-400 mt-1">
+                      {result.invoice.grns?.some((g) => g.status === 'posted')
+                        ? `GRN: ${result.invoice.grns
+                            .filter((g) => g.status === 'posted')
+                            .map((g) => `${g.materialDocument || 'posted'}${g.materialDocYear ? ` / ${g.materialDocYear}` : ''}`)
+                            .join(', ')}`
+                        : 'Goods are in blocked stock - waiting for stores to post the GRN.'}
+                    </p>
                   </div>
                 </div>
               ) : (
                 <div className="space-y-2">
-                  <p className="text-sm text-gray-600 dark:text-gray-400">
-                    Invoice <span className="font-medium text-gray-900 dark:text-gray-100">{result.invoice.invoiceNumber}</span> - GRN not posted yet.
-                  </p>
-                  {(grnError || (result.invoice.grnStatus === 'failed' && result.invoice.grnMessage)) && (
+                  {result.invoice.gateEntryStatus === 'reversed' ? (
+                    <p className="text-sm text-amber-700 dark:text-amber-400">
+                      Gate entry {result.invoice.gateEntryDocument} for invoice {result.invoice.invoiceNumber} was reversed in SAP
+                      {result.invoice.gateEntryReversalDoc ? ` (${result.invoice.gateEntryReversalDoc})` : ''}.
+                    </p>
+                  ) : (
+                    <p className="text-sm text-gray-600 dark:text-gray-400">
+                      Invoice <span className="font-medium text-gray-900 dark:text-gray-100">{result.invoice.invoiceNumber}</span> - gate entry not posted yet.
+                    </p>
+                  )}
+                  {(gateEntryError || (result.invoice.gateEntryStatus === 'failed' && result.invoice.gateEntryMessage)) && (
                     <div className="flex items-start text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg px-3 py-2">
                       <XCircle className="h-4 w-4 mr-2 mt-0.5 flex-shrink-0" />
-                      <span>Last attempt failed: {grnError || result.invoice.grnMessage}</span>
+                      <span>Last attempt failed: {gateEntryError || result.invoice.gateEntryMessage}</span>
                     </div>
                   )}
                   <button
-                    onClick={handlePostGrn}
-                    disabled={postingGrn}
+                    onClick={handlePostGateEntry}
+                    disabled={postingGateEntry}
                     className="px-4 py-2 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 disabled:bg-gray-300 disabled:cursor-not-allowed flex items-center"
                   >
-                    {postingGrn ? <Loader2 className="animate-spin h-4 w-4 mr-2" /> : null}
-                    {postingGrn ? 'Posting GRN in SAP...' : result.invoice.grnStatus === 'failed' ? 'Retry Post GRN' : 'Post GRN'}
+                    {postingGateEntry ? <Loader2 className="animate-spin h-4 w-4 mr-2" /> : null}
+                    {postingGateEntry
+                      ? 'Posting gate entry in SAP...'
+                      : result.invoice.gateEntryStatus === 'failed'
+                        ? 'Retry Post Gate Entry'
+                        : result.invoice.gateEntryStatus === 'reversed'
+                          ? 'Post Gate Entry Again'
+                          : 'Post Gate Entry'}
                   </button>
                 </div>
               )}

@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { useParams } from 'next/navigation'
 import Link from 'next/link'
 import MainLayout from '@/components/layout/MainLayout'
+import type { GateEntryStatus, InvoiceGrnSummary } from '@/components/invoices/GoodsStatus'
 import { ArrowLeft, AlertCircle, Printer, Info } from 'lucide-react'
 
 interface EdiInvoiceLine {
@@ -34,12 +35,20 @@ interface EdiInvoiceDetail {
   status: string
   source: 'vms' | 'sap_import'
   submittedAt: string
-  grnStatus: 'posted' | 'failed' | null
-  grnMaterialDocument: string | null
-  grnMaterialDocYear: string | null
-  grnPostedAt: string | null
-  grnPostedBy: string | null
-  grnMessage: string | null
+  gateEntryStatus: GateEntryStatus
+  gateEntryDocument: string | null
+  gateEntryDocYear: string | null
+  gateEntryPostedAt: string | null
+  gateEntryPostedBy: string | null
+  gateEntryMessage: string | null
+  gateEntryReversalDoc: string | null
+  grns: Array<InvoiceGrnSummary & {
+    id: string
+    postedAt: string
+    postedBy: string
+    reversalDocument: string | null
+    lines: Array<{ poItemNumber: string; quantity: number }>
+  }>
   lines: EdiInvoiceLine[]
 }
 
@@ -121,17 +130,36 @@ export default function InvoiceDetailPage() {
     ['Vehicle Number', invoice.vehicleNo || '-'],
     ['Submitted', new Date(invoice.submittedAt).toLocaleString()],
     ['Total Amount', <span key="t" className="font-bold text-blue-600 dark:text-blue-400">{formatCurrency(invoice.totalAmount, invoice.currency)}</span>],
-    ['GRN (Goods Receipt)', invoice.grnStatus === 'posted' ? (
-      <span key="g" className="text-green-700 dark:text-green-400 font-medium" title={invoice.grnPostedBy ? `Posted by ${invoice.grnPostedBy}` : ''}>
-        {invoice.grnMaterialDocument || 'Posted'}{invoice.grnMaterialDocYear ? ` / ${invoice.grnMaterialDocYear}` : ''}
-        {invoice.grnPostedAt && <span className="block text-xs text-gray-500 dark:text-gray-400">{new Date(invoice.grnPostedAt).toLocaleString()}</span>}
+    ['Gate Entry (103)', invoice.gateEntryStatus === 'posted' ? (
+      <span key="g" className="text-green-700 dark:text-green-400 font-medium" title={invoice.gateEntryPostedBy ? `Posted by ${invoice.gateEntryPostedBy}` : ''}>
+        {invoice.gateEntryDocument || 'Posted'}{invoice.gateEntryDocYear ? ` / ${invoice.gateEntryDocYear}` : ''}
+        {invoice.gateEntryPostedAt && <span className="block text-xs text-gray-500 dark:text-gray-400">{new Date(invoice.gateEntryPostedAt).toLocaleString()}</span>}
       </span>
-    ) : invoice.grnStatus === 'failed' ? (
-      <span key="g" className="text-red-700 dark:text-red-400" title={invoice.grnMessage || ''}>
-        Failed<span className="block text-xs">{invoice.grnMessage}</span>
+    ) : invoice.gateEntryStatus === 'failed' ? (
+      <span key="g" className="text-red-700 dark:text-red-400" title={invoice.gateEntryMessage || ''}>
+        Failed<span className="block text-xs">{invoice.gateEntryMessage}</span>
+      </span>
+    ) : invoice.gateEntryStatus === 'reversed' ? (
+      <span key="g" className="text-amber-700 dark:text-amber-400">
+        Reversed in SAP<span className="block text-xs">{invoice.gateEntryDocument}{invoice.gateEntryReversalDoc ? ` → ${invoice.gateEntryReversalDoc}` : ''}</span>
       </span>
     ) : (
       <span key="g" className="text-gray-500 dark:text-gray-400">Not posted yet</span>
+    )],
+    ['GRN (105)', invoice.grns.length > 0 ? (
+      <span key="r" className="space-y-1 block">
+        {invoice.grns.map((grn) => (
+          <span key={grn.id} className={`block ${grn.status === 'posted' ? 'text-green-700 dark:text-green-400 font-medium' : 'text-amber-700 dark:text-amber-400'}`} title={`Posted by ${grn.postedBy}`}>
+            {grn.materialDocument || 'Posted'}{grn.materialDocYear ? ` / ${grn.materialDocYear}` : ''}
+            {grn.status === 'reversed' ? ' (reversed)' : ''}
+            <span className="block text-xs text-gray-500 dark:text-gray-400 font-normal">
+              {new Date(grn.postedAt).toLocaleString()} · {grn.lines.map((l) => `item ${l.poItemNumber}: ${l.quantity}`).join(', ')}
+            </span>
+          </span>
+        ))}
+      </span>
+    ) : (
+      <span key="r" className="text-gray-500 dark:text-gray-400">{invoice.gateEntryStatus === 'posted' ? 'Waiting for stores' : 'Not posted yet'}</span>
     )]
   ]
 

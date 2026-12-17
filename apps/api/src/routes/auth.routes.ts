@@ -41,6 +41,14 @@ router.post('/login', async (req, res) => {
         })
       }
 
+      if (!user.isActive) {
+        console.log('❌ User is deactivated:', user.email)
+        return res.status(403).json({
+          success: false,
+          error: 'Your account has been deactivated. Please contact the administrator.'
+        })
+      }
+
       console.log('✅ Password valid, generating token...')
       
       const token = jwt.sign(

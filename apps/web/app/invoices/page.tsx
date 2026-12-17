@@ -3,6 +3,7 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useRouter } from 'next/navigation'
 import MainLayout from '@/components/layout/MainLayout'
+import { GateEntryBadge, GrnBadge, gateEntryText, grnText, type GateEntryStatus, type InvoiceGrnSummary } from '@/components/invoices/GoodsStatus'
 import {
   FileText,
   Search,
@@ -32,8 +33,9 @@ interface EdiInvoice {
   source: 'vms' | 'sap_import'
   submittedAt: string
   lineCount: number
-  grnStatus: 'posted' | 'failed' | null
-  grnMaterialDocument: string | null
+  gateEntryStatus: GateEntryStatus
+  gateEntryDocument: string | null
+  grns: InvoiceGrnSummary[]
 }
 
 const PAGE_SIZE = 20
@@ -155,7 +157,7 @@ export default function InvoicesPage() {
   }, [invoices])
 
   const exportCsv = () => {
-    const header = ['Invoice No', 'Invoice Date', 'Vendor Code', 'Vendor Name', 'PO Number', 'SAP Delivery', 'Vehicle', 'Lines', 'Total', 'Currency', 'Submitted', 'Source']
+    const header = ['Invoice No', 'Invoice Date', 'Vendor Code', 'Vendor Name', 'PO Number', 'SAP Delivery', 'Vehicle', 'Lines', 'Total', 'Currency', 'Submitted', 'Source', 'Gate Entry', 'GRN']
     const escape = (v: any) => {
       const s = v === null || v === undefined ? '' : String(v)
       return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s
@@ -163,7 +165,8 @@ export default function InvoicesPage() {
     const rows = filteredInvoices.map((inv) => [
       inv.invoiceNumber, inv.invoiceDate ? inv.invoiceDate.slice(0, 10) : '', inv.supplierCode, inv.supplierName,
       inv.poNumber, inv.deliveryDocument, inv.vehicleNo, inv.lineCount, inv.totalAmount, inv.currency,
-      new Date(inv.submittedAt).toLocaleString(), inv.source === 'vms' ? 'Portal' : 'Imported from SAP'
+      new Date(inv.submittedAt).toLocaleString(), inv.source === 'vms' ? 'Portal' : 'Imported from SAP',
+      gateEntryText(inv.gateEntryStatus, inv.gateEntryDocument), grnText(inv.gateEntryStatus, inv.grns)
     ])
     const csv = '﻿' + [header, ...rows].map((r) => r.map(escape).join(',')).join('\r\n')
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }))
@@ -271,7 +274,7 @@ export default function InvoicesPage() {
           <table className="w-full">
             <thead className="bg-gray-50 dark:bg-gray-800">
               <tr>
-                {['Invoice No.', 'Vendor', 'PO Number', 'SAP Delivery', 'Invoice Date', 'Submitted', 'Amount', 'GRN', ''].map((h) => (
+                {['Invoice No.', 'Vendor', 'PO Number', 'SAP Delivery', 'Invoice Date', 'Submitted', 'Amount', 'Gate Entry', 'GRN', ''].map((h) => (
                   <th key={h} className={`px-4 py-3 text-xs font-medium text-gray-500 dark:text-gray-400 uppercase tracking-wider ${h === 'Amount' ? 'text-right' : 'text-left'}`}>{h}</th>
                 ))}
               </tr>
@@ -279,13 +282,13 @@ export default function InvoicesPage() {
             <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
               {loading ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center">
+                  <td colSpan={10} className="px-6 py-12 text-center">
                     <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-blue-600 mx-auto"></div>
                   </td>
                 </tr>
               ) : pageInvoices.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-6 py-12 text-center text-gray-500 dark:text-gray-400">
+                  <td colSpan={10} className="px-6 py-12 text-center text-gray-500 dark:text-gray-400">
                     <FileText size={40} className="mx-auto mb-3 text-gray-300" />
                     {invoices.length === 0
                       ? 'No invoices yet. They appear here as soon as a vendor submits a Manual EDI.'
@@ -320,13 +323,10 @@ export default function InvoicesPage() {
                     <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-600 dark:text-gray-400">{formatDate(inv.submittedAt)}</td>
                     <td className="px-4 py-3 whitespace-nowrap text-right text-sm font-medium text-gray-900 dark:text-gray-100">{formatCurrency(inv.totalAmount, inv.currency)}</td>
                     <td className="px-4 py-3 whitespace-nowrap text-sm">
-                      {inv.grnStatus === 'posted' ? (
-                        <span className="px-2 py-0.5 rounded-full text-xs bg-green-100 dark:bg-green-900/30 text-green-800 dark:text-green-300">{inv.grnMaterialDocument || 'Posted'}</span>
-                      ) : inv.grnStatus === 'failed' ? (
-                        <span className="px-2 py-0.5 rounded-full text-xs bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300">Failed</span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-xs bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-400">Pending</span>
-                      )}
+                      <GateEntryBadge status={inv.gateEntryStatus} document={inv.gateEntryDocument} />
+                    </td>
+                    <td className="px-4 py-3 whitespace-nowrap text-sm">
+                      <GrnBadge gateEntryStatus={inv.gateEntryStatus} grns={inv.grns} />
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap text-right">
                       <Eye size={18} className="inline text-blue-600 dark:text-blue-400" aria-label="View invoice" />

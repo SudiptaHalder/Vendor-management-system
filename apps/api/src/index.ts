@@ -236,6 +236,8 @@ import erpRoutes from './routes/erp.routes'
 import sapVendorDirectRoutes from './routes/sapVendorDirectRoutes'
 import sapPurchaseOrderRoutes from './routes/sapPurchaseOrderRoutes'
 import ediInvoiceRoutes from './routes/ediInvoice.routes'
+import usersRoutes from './routes/users.routes'
+import { syncReversalsFromSap } from './services/grnService'
 // Admin Sync Routes
 import vendorSAPPurchaseOrdersRoutes from './routes/vendor/sap-purchase-orders.routes'
 import vendorEdiRoutes from './routes/vendor/edi.routes'
@@ -345,6 +347,7 @@ app.use('/api/vendor-management', vendorManagementRoutes)
 app.use('/api/po-upload', poUploadRoutes)
 app.use('/api/erp', erpRoutes)
 app.use('/api/edi-invoices', ediInvoiceRoutes)
+app.use('/api/users', usersRoutes)
 app.use('/api/sap', sapVendorDirectRoutes)
 
 // Admin Sync Routes (Protected)
@@ -363,6 +366,14 @@ if (process.env.SAP_ENABLED === 'true' && !process.env.VERCEL) {
       console.log('🔄 Starting SAP background sync service...')
       sapSyncService.startBackgroundSync()
     }, 5000)
+
+    // Gate entries / GRNs reversed in SAP (104 / 106) show as reversed in VMS
+    const checkReversals = () =>
+      syncReversalsFromSap()
+        .then((r) => r.reversed > 0 && console.log(`↩️  ${r.reversed} reversal(s) picked up from SAP`))
+        .catch((error: any) => console.error('❌ Reversal check failed:', error.message))
+    setTimeout(checkReversals, 60 * 1000)
+    setInterval(checkReversals, 10 * 60 * 1000)
   } catch (error: any) {
     console.error('❌ Failed to initialize SAP service:', error.message)
   }

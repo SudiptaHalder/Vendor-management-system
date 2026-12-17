@@ -89,6 +89,10 @@ export const authMiddleware = async (
 
       console.log('✅ User found:', { id: user.id, email: user.email, role: user.role })
 
+      if (!user.isActive) {
+        return res.status(403).json({ error: 'Your account has been deactivated' })
+      }
+
       // Attach user to request
       req.user = user
       console.log('🎉 Admin authentication successful')
