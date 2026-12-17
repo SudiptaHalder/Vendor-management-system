@@ -191,6 +191,13 @@ export default function InvoiceDetailPage() {
           </div>
         )}
 
+        {invoice.status === 'quantity_unconfirmed' && (
+          <div className="mb-4 flex items-start text-sm text-red-800 dark:text-red-300 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg px-4 py-3">
+            <AlertCircle size={16} className="mr-2 mt-0.5 flex-shrink-0" />
+            SAP created delivery {invoice.deliveryDocument}, but confirming its delivery / put-away quantity failed. Please check and confirm the quantity on this delivery in SAP.
+          </div>
+        )}
+
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
           {details.map(([label, value]) => (
             <div key={label} className="bg-white dark:bg-gray-900 rounded-xl shadow-sm border border-gray-200 dark:border-gray-700 p-4">

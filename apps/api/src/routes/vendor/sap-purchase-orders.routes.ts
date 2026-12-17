@@ -562,19 +562,19 @@ router.get('/:poNumber/deliveries', vendorMiddleware, async (req, res) => {
 });
 
 // Helper to map SAP status. The real field is PurchasingProcessingStatus
-// (2-digit code) - PurchaseOrderStatus doesn't exist on this entity at all,
-// which is why every PO used to show "pending" regardless of its real state.
-// Only '05' has been directly confirmed against live data (matches
-// "completed" for a fully-processed close-quantity PO); the others follow
-// standard SAP convention but haven't been observed live yet - worth
-// double-checking if a PO ever shows an unexpected status.
+// (2-digit code) - PurchaseOrderStatus doesn't exist on this entity at all.
+// Checked against live data (Dec 2026): 456 of 504 POs are '05' with
+// ReleaseIsNotCompleted = false, and the '03' ones are still awaiting
+// release. So '05' is Released, not Completed - it used to be mapped to
+// "completed", hiding most open POs. Completed comes from all items being
+// delivered (checked by the callers).
 function mapSAPStatus(status: string): string {
   const statusMap: Record<string, string> = {
-    '01': 'pending',   // Open
-    '02': 'pending',   // In Release
-    '03': 'approved',  // Released
-    '04': 'approved',  // Being processed / partially processed
-    '05': 'completed'  // Completed
+    '01': 'pending',   // Version in process
+    '02': 'approved',  // Active (no release needed)
+    '03': 'pending',   // In release (awaiting approval)
+    '05': 'approved',  // Released
+    '08': 'rejected'   // Rejected
   };
   return statusMap[status] || (status ? status.toLowerCase() : 'pending');
 }

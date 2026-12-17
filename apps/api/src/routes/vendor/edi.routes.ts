@@ -3,7 +3,14 @@ import { vendorMiddleware } from '../../middleware/vendor.middleware';
 import { authMiddleware } from '../../middleware/auth.middleware';
 import { SAPAuth } from '../../services/sap/shared/sapAuth';
 import { createInboundDeliveryFromEDI } from '../../services/sap/inboundDeliveryService';
-import { findDuplicateInvoice, saveSubmittedInvoice } from '../../services/ediInvoiceService';
+import {
+  findDuplicateInvoice,
+  saveSubmittedInvoice,
+  findSapDeliveryForInvoice,
+  saveInvoiceFromSapDelivery,
+  sapDeliveryPoNumber,
+  normalizeInvoiceNumber
+} from '../../services/ediInvoiceService';
 import { getInvoiceGrnByDelivery } from '../../services/grnService';
 import {
   isSchedulingAgreementNumber,
@@ -100,11 +107,18 @@ async function loadOpenPoLines(poNumber: string, vendorId: string): Promise<{ is
 
   const sapLineItems = po.to_PurchaseOrderItem?.results || [];
 
-  // Same "completed" rule as the vendor PO list: every item fully
-  // delivered, or SAP processing status 05 (Completed).
+  // Same "completed" rule as the vendor PO list: every item fully delivered.
+  // (Processing status '05' is Released, not Completed - see mapSAPStatus.)
   const allDelivered = sapLineItems.length > 0 && sapLineItems.every((i: any) => i.IsCompletelyDelivered === true);
-  if (allDelivered || po.PurchasingProcessingStatus === '05') {
+  if (allDelivered) {
     throw new EdiRequestError(`PO ${poNumber} is completed - no new EDI can be created against it`);
+  }
+  // SAP won't take goods against a PO that isn't approved (released) or was rejected
+  if (po.PurchasingProcessingStatus === '03' || po.PurchasingProcessingStatus === '01') {
+    throw new EdiRequestError(`PO ${poNumber} is not released yet in SAP - no EDI can be created against it until it is approved`);
+  }
+  if (po.PurchasingProcessingStatus === '08') {
+    throw new EdiRequestError(`PO ${poNumber} was rejected in SAP - no EDI can be created against it`);
   }
 
   const balances = balancesForPurchaseOrderItems(sapLineItems, await invoicedPromise);
@@ -226,6 +240,12 @@ router.get('/balances', vendorMiddleware, async (req, res) => {
 // Submit a manual EDI as an SAP Inbound Delivery (ASN) against a PO, then
 // store the invoice (number, date, prices, totals) for the admin portal -
 // the SAP delivery is a logistics document with no price fields.
+//
+// One invoice number = one SAP delivery. Besides VMS's own records, SAP is
+// checked for a delivery already carrying this invoice number: a submit
+// that created the delivery in SAP and then failed (timeout, quantity
+// confirmation, database) used to let the vendor resubmit and create a
+// second delivery. Now the resubmission gets the existing barcode back.
 router.post('/submit', vendorMiddleware, async (req, res) => {
   try {
     const vendorId = getVendorId(req);
@@ -235,7 +255,7 @@ router.post('/submit', vendorMiddleware, async (req, res) => {
 
     const { vehicleNo, invoiceNo, invoiceDate, lineItems } = req.body;
     const poNumber = cleanPoNumber(req.body.poNumber);
-    const invoiceNumber = String(invoiceNo || '').trim();
+    const invoiceNumber = normalizeInvoiceNumber(String(invoiceNo || ''));
 
     if (!poNumber || !Array.isArray(lineItems) || lineItems.length === 0) {
       return res.status(400).json({
@@ -246,19 +266,41 @@ router.post('/submit', vendorMiddleware, async (req, res) => {
     if (!invoiceNumber) {
       return res.status(400).json({ success: false, error: 'Invoice number is required' });
     }
-
-    // One invoice number per vendor - checked before anything reaches SAP
-    const duplicate = await findDuplicateInvoice(vendorId, invoiceNumber);
-    if (duplicate) {
-      return res.status(409).json({
-        success: false,
-        error: `Invoice number ${invoiceNumber} has already been submitted (PO ${duplicate.poNumber}, delivery ${duplicate.deliveryDocument}). Use a different invoice number.`
-      });
+    // SAP's supplier reference field (DeliveryDocumentBySupplier) holds 35 characters
+    if (invoiceNumber.length > 35) {
+      return res.status(400).json({ success: false, error: 'Invoice number can be at most 35 characters' });
     }
 
-    // Check-balance-then-create must not interleave with another EDI for
-    // the same PO, or both could pass the same balance.
-    const result = await withPoLock(poNumber, async () => {
+    const validInvoiceDate = typeof invoiceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(invoiceDate) ? invoiceDate : null;
+    const supplierName = (req as any).vendor?.supplierName || null;
+
+    // Same invoice number (even on another PO) and same PO are each handled
+    // one request at a time, so a double-click can't pass the checks twice.
+    const result = await withPoLock(`invoice:${vendorId}:${invoiceNumber}`, () => withPoLock(poNumber, async () => {
+      const duplicate = await findDuplicateInvoice(vendorId, invoiceNumber);
+      if (duplicate) {
+        throw new EdiRequestError(
+          `Invoice number ${invoiceNumber} has already been submitted (PO ${duplicate.poNumber}, delivery ${duplicate.deliveryDocument}). Use a different invoice number.`,
+          409
+        );
+      }
+
+      // Checked before the PO's open lines: the earlier delivery may have used
+      // up the PO, which would otherwise be rejected as completed.
+      const existing = await findSapDeliveryForInvoice(vendorId, invoiceNumber);
+      if (existing) {
+        const existingPo = sapDeliveryPoNumber(existing);
+        if (existingPo !== poNumber) {
+          throw new EdiRequestError(
+            `Invoice number ${invoiceNumber} has already been used in SAP for PO ${existingPo} (delivery ${existing.DeliveryDocument}). Use a different invoice number.`,
+            409
+          );
+        }
+        // Prices for the stored record - not essential, so don't fail without them
+        const lines = await loadOpenPoLines(poNumber, vendorId).then((r) => r.lines).catch(() => [] as EdiLine[]);
+        return { kind: 'existing' as const, existing, lines };
+      }
+
       const { lines } = await loadOpenPoLines(poNumber, vendorId);
 
       // The same line sent twice in one request counts against its balance together.
@@ -289,38 +331,81 @@ router.post('/submit', vendorMiddleware, async (req, res) => {
         return { id, line, quantity };
       });
 
-      const delivery = await createInboundDeliveryFromEDI({
-        supplierCode: vendorId,
-        poNumber,
-        vehicleNo,
-        supplierReference: invoiceNumber,
-        lineItems: resolvedLineItems.map(({ line, quantity }) => ({
-          poItemNumber: line.poItemNumber,
-          materialCode: line.materialCode,
-          uom: line.uom,
-          quantity,
-          plantCode: line.plantCode
-        }))
-      });
-      return { delivery, resolvedLineItems, enteredTotalById };
-    });
+      let deliveryDocument: string;
+      let unconfirmedItems: string[];
+      try {
+        const delivery = await createInboundDeliveryFromEDI({
+          supplierCode: vendorId,
+          poNumber,
+          vehicleNo,
+          supplierReference: invoiceNumber,
+          lineItems: resolvedLineItems.map(({ line, quantity }) => ({
+            poItemNumber: line.poItemNumber,
+            materialCode: line.materialCode,
+            uom: line.uom,
+            quantity,
+            plantCode: line.plantCode
+          }))
+        });
+        deliveryDocument = delivery.deliveryDocument;
+        unconfirmedItems = delivery.unconfirmedItems;
+      } catch (createError: any) {
+        // A timeout or dropped connection doesn't mean SAP didn't create it
+        const created = await findSapDeliveryForInvoice(vendorId, invoiceNumber).catch(() => null);
+        if (!created) throw createError;
+        console.warn(`⚠️ SAP create call failed (${createError.message}) but delivery ${created.DeliveryDocument} exists for invoice ${invoiceNumber} - treating as created`);
+        deliveryDocument = created.DeliveryDocument;
+        unconfirmedItems = resolvedLineItems.map(({ line }) => line.poItemNumber);
+      }
 
-    const { delivery, resolvedLineItems, enteredTotalById } = result;
-    console.log(`✅ Created SAP Inbound Delivery ${delivery.deliveryDocument} for vendor ${vendorId}, PO ${poNumber}`);
+      return { kind: 'created' as const, deliveryDocument, unconfirmedItems, resolvedLineItems, enteredTotalById };
+    }));
+
+    // Resubmission of an invoice whose delivery is already in SAP: store the
+    // missing record and give the vendor the barcode they never received.
+    if (result.kind === 'existing') {
+      const deliveryDocument = result.existing.DeliveryDocument;
+      console.log(`↩️ Invoice ${invoiceNumber} (vendor ${vendorId}) already has SAP delivery ${deliveryDocument} - returning it instead of creating another`);
+      let invoiceId: string | null = null;
+      try {
+        const unitPriceByItem = new Map(result.lines.map((l) => [String(parseInt(l.poItemNumber, 10)), l.unitPrice]));
+        const saved = await saveInvoiceFromSapDelivery(result.existing, { invoiceNumber, invoiceDate: validInvoiceDate, supplierName, unitPriceByItem });
+        invoiceId = saved.id;
+      } catch (saveError: any) {
+        console.error(`❌ Could not store invoice record for existing SAP delivery ${deliveryDocument}:`, saveError.message);
+      }
+      return res.json({
+        success: true,
+        data: {
+          deliveryDocument,
+          invoiceId,
+          alreadySubmitted: true,
+          message: `This invoice was already sent to SAP earlier as delivery ${deliveryDocument}. No new delivery was created - use this barcode.`
+        }
+      });
+    }
+
+    const { deliveryDocument, unconfirmedItems, resolvedLineItems, enteredTotalById } = result;
+    console.log(`✅ Created SAP Inbound Delivery ${deliveryDocument} for vendor ${vendorId}, PO ${poNumber}`);
+    if (unconfirmedItems.length > 0) {
+      console.error(`❌ Delivery ${deliveryDocument}: quantity not confirmed in SAP for PO item(s) ${unconfirmedItems.join(', ')} - check it in SAP`);
+    }
 
     // The delivery now exists in SAP, so the vendor must get their barcode
-    // even if storing the invoice fails - "Import from SAP" on the admin
-    // Invoices page recovers any delivery that has no invoice record.
+    // even if storing the invoice fails - a resubmission finds the delivery
+    // in SAP and stores it then, and "Import from SAP" on the admin Invoices
+    // page recovers it too.
     let invoiceId: string | null = null;
     try {
       const saved = await saveSubmittedInvoice({
         invoiceNumber,
-        invoiceDate: typeof invoiceDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(invoiceDate) ? invoiceDate : null,
+        invoiceDate: validInvoiceDate,
         supplierCode: vendorId,
-        supplierName: (req as any).vendor?.supplierName || null,
+        supplierName,
         poNumber,
-        deliveryDocument: delivery.deliveryDocument,
+        deliveryDocument,
         vehicleNo: vehicleNo || null,
+        status: unconfirmedItems.length > 0 ? 'quantity_unconfirmed' : undefined,
         lines: resolvedLineItems.map(({ id, line, quantity }) => ({
           lineId: id,
           poItemNumber: line.poItemNumber,
@@ -335,13 +420,13 @@ router.post('/submit', vendorMiddleware, async (req, res) => {
       });
       invoiceId = saved.id;
     } catch (saveError: any) {
-      console.error(`❌ SAP delivery ${delivery.deliveryDocument} created but invoice record failed to save:`, saveError.message);
+      console.error(`❌ SAP delivery ${deliveryDocument} created but invoice record failed to save:`, saveError.message);
     }
 
     res.json({
       success: true,
       data: {
-        deliveryDocument: delivery.deliveryDocument,
+        deliveryDocument,
         invoiceId
       }
     });

@@ -202,13 +202,16 @@ export default function AdminPurchaseOrdersPage() {
     }
   }
 
+  // PurchasingProcessingStatus - checked against live data (Dec 2026): 456 of
+  // 504 POs are '05' with release completed, '03' ones are awaiting release.
+  // '05' is Released, not Completed; completed comes from all items delivered.
   const mapSAPStatus = (status: string): string => {
     const statusMap: Record<string, string> = {
-      '01': 'pending',   // Open
-      '02': 'pending',   // In Release
-      '03': 'approved',  // Released
-      '04': 'approved',  // Being processed / partially processed
-      '05': 'completed'  // Completed
+      '01': 'pending',   // Version in process
+      '02': 'approved',  // Active (no release needed)
+      '03': 'pending',   // In release (awaiting approval)
+      '05': 'approved',  // Released
+      '08': 'rejected'   // Rejected
     }
     return statusMap[status] || 'pending'
   }
@@ -302,6 +305,8 @@ export default function AdminPurchaseOrdersPage() {
         return <span className="px-2 py-1 bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 text-xs font-medium rounded-full flex items-center w-fit"><FileText size={12} className="mr-1" /> Draft</span>
       case 'cancelled':
         return <span className="px-2 py-1 bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 text-xs font-medium rounded-full flex items-center w-fit"><XCircle size={12} className="mr-1" /> Cancelled</span>
+      case 'rejected':
+        return <span className="px-2 py-1 bg-red-100 dark:bg-red-900/30 text-red-800 dark:text-red-300 text-xs font-medium rounded-full flex items-center w-fit"><XCircle size={12} className="mr-1" /> Rejected</span>
       default:
         return <span className="px-2 py-1 bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-200 text-xs font-medium rounded-full">{status}</span>
     }

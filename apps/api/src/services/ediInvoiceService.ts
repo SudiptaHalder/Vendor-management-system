@@ -28,7 +28,22 @@ export interface EdiInvoiceInput {
   lines: EdiInvoiceLineInput[];
 }
 
-const normalizeInvoiceNumber = (value: string) => value.trim().toUpperCase();
+export const normalizeInvoiceNumber = (value: string) => value.trim().toUpperCase();
+
+// The Supabase pool times out now and then - retry a write a few times
+// before giving up, since the SAP side of the submit has already happened.
+async function withDbRetry<T>(work: () => Promise<T>, attempts = 3): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await work();
+    } catch (error: any) {
+      // A unique-constraint error won't go away by retrying
+      if (attempt >= attempts || error?.code === 'P2002') throw error;
+      console.warn(`⚠️ Database write failed (attempt ${attempt}/${attempts}), retrying:`, error.message);
+      await new Promise((resolve) => setTimeout(resolve, 1500 * attempt));
+    }
+  }
+}
 
 /** An invoice number can only be used once per vendor (case-insensitive). */
 export async function findDuplicateInvoice(supplierCode: string, invoiceNumber: string) {
@@ -41,11 +56,12 @@ export async function findDuplicateInvoice(supplierCode: string, invoiceNumber: 
   });
 }
 
-export async function saveSubmittedInvoice(input: EdiInvoiceInput) {
+export async function saveSubmittedInvoice(input: EdiInvoiceInput & { status?: string }) {
   const totalAmount = input.lines.reduce((sum, l) => sum + (l.lineTotal ?? 0), 0);
 
-  return prisma.edi_invoices.create({
+  return withDbRetry(() => prisma.edi_invoices.create({
     data: {
+      ...(input.status ? { status: input.status } : {}),
       invoiceNumber: normalizeInvoiceNumber(input.invoiceNumber),
       invoiceDate: input.invoiceDate ? new Date(`${input.invoiceDate}T00:00:00Z`) : null,
       supplierCode: input.supplierCode,
@@ -71,6 +87,73 @@ export async function saveSubmittedInvoice(input: EdiInvoiceInput) {
         }))
       }
     }
+  }));
+}
+
+/**
+ * The SAP Inbound Delivery already created for this vendor's invoice number,
+ * if any (the invoice number goes to SAP as DeliveryDocumentBySupplier).
+ * SAP matches it case-sensitively, so look for the number as typed and in
+ * capitals (what VMS sends now). Read-only.
+ */
+export async function findSapDeliveryForInvoice(supplierCode: string, invoiceNumber: string) {
+  const quote = (value: string) => `'${value.replace(/'/g, "''")}'`;
+  const variants = Array.from(new Set([invoiceNumber.trim(), normalizeInvoiceNumber(invoiceNumber)]));
+  const response = await SAPAuth.getInstance().getClient().get(`${INBOUND_DELIVERY_BASE}/A_InbDeliveryHeader`, {
+    params: {
+      $format: 'json',
+      $filter: `Supplier eq ${quote(supplierCode)} and (${variants.map((v) => `DeliveryDocumentBySupplier eq ${quote(v)}`).join(' or ')})`,
+      $expand: 'to_DeliveryDocumentItem',
+      $orderby: 'DeliveryDocument asc'
+    }
+  });
+  const headers: any[] = response.data.d?.results || [];
+  if (headers.length > 1) {
+    console.warn(`⚠️ SAP has ${headers.length} deliveries for vendor ${supplierCode} invoice ${invoiceNumber}: ${headers.map((h) => h.DeliveryDocument).join(', ')}`);
+  }
+  return headers[0] || null;
+}
+
+export const sapDeliveryPoNumber = (header: any) =>
+  (header.to_DeliveryDocumentItem?.results || []).find((i: any) => i.ReferenceSDDocument)?.ReferenceSDDocument || '';
+
+/** Lines of an invoice as SAP has them on the delivery. */
+const sapDeliveryLines = (header: any, unitPriceByItem?: Map<string, number>) =>
+  (header.to_DeliveryDocumentItem?.results || []).map((i: any) => {
+    const poItemNumber = String(parseInt(i.ReferenceSDDocumentItem, 10) || '');
+    const quantity = parseFloat(i.ActualDeliveryQuantity) || 0;
+    const unitPrice = unitPriceByItem?.get(poItemNumber) ?? null;
+    return {
+      lineId: String(parseInt(i.ReferenceSDDocumentItem, 10) || i.DeliveryDocumentItem),
+      poItemNumber,
+      materialCode: i.Material || null,
+      materialDesc: i.DeliveryDocumentItemText || null,
+      uom: i.DeliveryQuantityUnit || null,
+      plantCode: i.Plant || null,
+      quantity,
+      unitPrice,
+      lineTotal: unitPrice === null ? null : Math.round(quantity * unitPrice * 100) / 100
+    };
+  });
+
+/**
+ * Stores the invoice record for a delivery that exists in SAP but not in
+ * VMS - an earlier submit created it in SAP and then failed. Quantities come
+ * from SAP; the invoice date and prices from the vendor's resubmission.
+ */
+export async function saveInvoiceFromSapDelivery(
+  header: any,
+  details: { invoiceNumber: string; invoiceDate: string | null; supplierName: string | null; unitPriceByItem: Map<string, number> }
+) {
+  return saveSubmittedInvoice({
+    invoiceNumber: details.invoiceNumber,
+    invoiceDate: details.invoiceDate,
+    supplierCode: header.Supplier,
+    supplierName: details.supplierName,
+    poNumber: sapDeliveryPoNumber(header),
+    deliveryDocument: header.DeliveryDocument,
+    vehicleNo: header.BillOfLading || null,
+    lines: sapDeliveryLines(header, details.unitPriceByItem)
   });
 }
 
@@ -139,8 +222,7 @@ export async function importInvoicesFromSap(): Promise<{ imported: number; skipp
 
   let imported = 0;
   for (const header of missing) {
-    const items = header.to_DeliveryDocumentItem?.results || [];
-    const poNumber = items.find((i: any) => i.ReferenceSDDocument)?.ReferenceSDDocument || '';
+    const poNumber = sapDeliveryPoNumber(header);
 
     await prisma.edi_invoices.create({
       data: {
@@ -156,19 +238,7 @@ export async function importInvoicesFromSap(): Promise<{ imported: number; skipp
         totalAmount: null,
         source: 'sap_import',
         submittedAt: parseSapDateTime(header.CreationDate, header.CreationTime) || new Date(),
-        lines: {
-          create: items.map((i: any) => ({
-            lineId: String(parseInt(i.ReferenceSDDocumentItem, 10) || i.DeliveryDocumentItem),
-            poItemNumber: String(parseInt(i.ReferenceSDDocumentItem, 10) || ''),
-            materialCode: i.Material || null,
-            materialDesc: i.DeliveryDocumentItemText || null,
-            uom: i.DeliveryQuantityUnit || null,
-            plantCode: i.Plant || null,
-            quantity: parseFloat(i.ActualDeliveryQuantity) || 0,
-            unitPrice: null,
-            lineTotal: null
-          }))
-        }
+        lines: { create: sapDeliveryLines(header) }
       }
     });
     imported++;

@@ -797,6 +797,9 @@ export default function EDIManualPage() {
   const [purchaseOrders, setPurchaseOrders] = useState<PurchaseOrder[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  // Shown when SAP already had a delivery for this invoice (earlier submit
+  // half-failed) and its barcode was returned instead of creating another
+  const [submitNotice, setSubmitNotice] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   const barcodeRef = useRef<HTMLImageElement | null>(null)
@@ -1088,6 +1091,7 @@ export default function EDIManualPage() {
         return
       }
 
+      setSubmitNotice(data.data.alreadySubmitted ? data.data.message : '')
       // Real SAP Inbound Delivery document number - not a locally generated one
       setFormData({
         ...formData,
@@ -1181,6 +1185,13 @@ export default function EDIManualPage() {
           <div className="mb-4 p-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg flex items-center text-red-700 dark:text-red-300 text-sm">
             <AlertCircle size={16} className="mr-2" />
             {error}
+          </div>
+        )}
+
+        {submitNotice && formData.isSubmitted && (
+          <div className="mb-4 p-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg flex items-center text-amber-800 dark:text-amber-300 text-sm">
+            <AlertCircle size={16} className="mr-2 flex-shrink-0" />
+            {submitNotice}
           </div>
         )}
 

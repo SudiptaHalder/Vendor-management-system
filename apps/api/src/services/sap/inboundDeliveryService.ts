@@ -22,6 +22,9 @@ export interface CreateAsnParams {
 export interface CreateAsnResult {
   deliveryDocument: string;
   raw: any;
+  // PO items whose delivery/put-away quantity confirmation failed. The
+  // delivery itself exists in SAP; these need confirming there.
+  unconfirmedItems: string[];
 }
 
 /**
@@ -91,20 +94,14 @@ export async function createInboundDeliveryFromEDI(params: CreateAsnParams): Pro
   // never confirming the others. Each created line is claimed once, in order.
   const claimed = new Set<any>();
   const samePoItem = (a: string, b: string) => parseInt(a, 10) === parseInt(b, 10);
-  for (const requested of lineItems) {
-    const createdItem = createdItems.find(
-      (i: any) => !claimed.has(i) && samePoItem(i.ReferenceSDDocumentItem, requested.poItemNumber)
-    );
-    if (createdItem) claimed.add(createdItem);
-    if (!createdItem) {
-      console.warn(`⚠️ Could not match created delivery item for PO item ${requested.poItemNumber} - skipping putaway/delivery quantity confirmation`);
-      continue;
-    }
+  const unconfirmedItems: string[] = [];
 
+  const confirmItem = async (createdItem: any, requested: CreateAsnLineItem, freshEtag: boolean) => {
     // This action requires an If-Match header with the item's current ETag
     // (SAP returns 428 Precondition Required without it). The create
-    // response normally already carries it; fall back to a fresh GET if not.
-    let etag = createdItem.__metadata?.etag;
+    // response normally already carries it; fall back to a fresh GET if not
+    // (and on retry, since a failed attempt may have changed it).
+    let etag = freshEtag ? undefined : createdItem.__metadata?.etag;
     if (!etag) {
       const client = sapAuth.getClient();
       const itemResponse = await client.get(
@@ -127,9 +124,36 @@ export async function createInboundDeliveryFromEDI(params: CreateAsnParams): Pro
       },
       `${INBOUND_DELIVERY_BASE}/A_InbDeliveryHeader`
     );
+  };
+
+  for (const requested of lineItems) {
+    const createdItem = createdItems.find(
+      (i: any) => !claimed.has(i) && samePoItem(i.ReferenceSDDocumentItem, requested.poItemNumber)
+    );
+    if (createdItem) claimed.add(createdItem);
+    if (!createdItem) {
+      console.warn(`⚠️ Could not match created delivery item for PO item ${requested.poItemNumber} - skipping putaway/delivery quantity confirmation`);
+      unconfirmedItems.push(requested.poItemNumber);
+      continue;
+    }
+
+    // The delivery already exists in SAP at this point. A failure here used
+    // to throw, so the vendor saw an error, resubmitted and SAP got a second
+    // delivery for the same invoice. Retry once, then report it instead.
+    try {
+      await confirmItem(createdItem, requested, false);
+    } catch (firstError: any) {
+      console.warn(`⚠️ Quantity confirmation failed for delivery ${deliveryDocument} item ${createdItem.DeliveryDocumentItem}, retrying:`, firstError.message);
+      try {
+        await confirmItem(createdItem, requested, true);
+      } catch (secondError: any) {
+        console.error(`❌ Quantity confirmation failed twice for delivery ${deliveryDocument} item ${createdItem.DeliveryDocumentItem} (PO item ${requested.poItemNumber}) - confirm it in SAP:`, secondError.message);
+        unconfirmedItems.push(requested.poItemNumber);
+      }
+    }
   }
 
-  return { deliveryDocument, raw: response };
+  return { deliveryDocument, raw: response, unconfirmedItems };
 }
 
 export interface DeliveryRecord {
